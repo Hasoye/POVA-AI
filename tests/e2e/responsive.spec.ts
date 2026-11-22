@@ -31,9 +31,8 @@ for (const s of SIZES) {
     } else {
       // Mobile: camera stays primary; photo upload is the secondary path and offers a way back.
       await expect(page.getByTestId("camera-capture")).toBeVisible();
-      await expect(page.getByTestId("ai-checks")).toBeVisible();
       await expectNoManualBarcodeEntry(page);
-      await page.getByRole("button", { name: "Add photos manually" }).first().click();
+      await page.getByTestId("open-gallery").click();
       await expect(page.getByTestId("upload-capture")).toBeVisible();
       await expect(page.getByTestId("back-to-camera")).toBeVisible();
       await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "product.jpg"));

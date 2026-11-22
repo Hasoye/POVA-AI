@@ -103,6 +103,38 @@ describe("adaptive next-view guidance", () => {
   });
 });
 
+describe("camera instructions", () => {
+  it("every next view carries one short camera instruction", () => {
+    const cases: [PackagingType, FrameEvidence[], boolean][] = [
+      ["other_unknown", [], false],
+      ["sachet_pouch", [f(["product_identity", "packaging"])], false],
+      ["box_carton", [f(["product_identity", "packaging"]), f([])], false],
+      ["bottle", [f(["product_identity", "packaging"])], false],
+      ["jar", [f(["product_identity", "packaging"]), f([])], false],
+      ["sachet_pouch", [f(["product_identity", "packaging"]), f(["manufacturer"])], false],
+      ["box_carton", [f(["product_identity", "packaging"]), f(["barcode", "manufacturer"])], true]
+    ];
+    for (const [type, frames, med] of cases) {
+      const n = run(type, frames, med).next;
+      expect(n?.short, `${type}`).toBeTruthy();
+      expect(n?.short.length ?? 99).toBeLessThanOrEqual(40);
+      expect(n?.short).not.toMatch(/\./); // a single instruction, not a paragraph
+    }
+    expect(run("sachet_pouch", [f(["product_identity", "packaging"])]).next?.short).toBe("Show the back of the package");
+    expect(run("jar", [f(["product_identity", "packaging"]), f([])]).next?.short).toBe("Rotate slightly to show the label");
+    expect(run("sachet_pouch", [f(["product_identity", "packaging"]), f(["manufacturer"])]).next?.short).toBe("Move closer to the barcode");
+  });
+});
+
+describe("checkpoint targets of the next step", () => {
+  it("names the evidence checkpoints the next step collects (only those still missing)", () => {
+    expect(run("box_carton", []).next?.targets).toEqual(["product_identity", "packaging"]);
+    expect(run("box_carton", [f(["product_identity", "packaging"])]).next?.targets).toEqual(["barcode", "manufacturer"]);
+    expect(run("sachet_pouch", [f(["product_identity", "packaging"]), f(["manufacturer"])]).next?.targets).toEqual(["barcode"]);
+    expect(run("box_carton", [f(["product_identity", "packaging"]), f(["barcode", "manufacturer"])], true).next?.targets).toEqual(["batch_expiry"]);
+  });
+});
+
 describe("view labels", () => {
   it("infers what a photo shows from its evidence", () => {
     expect(viewOf(["product_identity", "packaging"], "show_back_label")).toBe("front");

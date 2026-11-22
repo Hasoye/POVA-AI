@@ -1,67 +1,124 @@
-/* Mobile camera capture — Figma 158:1841 (161:479 Next, 165:2135 Scanning, 165:2270 Scanned, 165:2683 Last, 193:688 instructions) */
-.mobile { min-height: 100dvh; display: flex; flex-direction: column; background: #fff; }
-.camera {
-  position: relative; height: min(62dvh, 520px); min-height: 380px; background: var(--camera);
-  border-radius: 0 0 24px 24px; overflow: hidden;
-}
+/* Dedicated mobile scanner — reference "mobile scanning flow" (Figma 158:1841 family). Camera-first: the camera
+   fills the viewport; a compact bottom region holds the adaptive view checkpoints and Verify now. No page scroll. */
+.mobile { height: 100dvh; min-height: 520px; display: flex; flex-direction: column; background: #fff; overflow: hidden; }
+.camera { position: relative; flex: 1 1 auto; min-height: 300px; background: var(--camera); border-radius: 0 0 24px 24px; overflow: hidden; }
 .video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.topBar { position: absolute; top: 16px; left: 20px; right: 20px; display: flex; justify-content: space-between; z-index: 2; }
-.iconBtn { background: none; border: 0; padding: 4px; display: inline-flex; color: #fff; }
-.frame { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 64%; max-width: 260px; aspect-ratio: 0.66; z-index: 1; }
-.corner { position: absolute; width: 34%; height: 28%; border: 1.5px solid #fff; }
-.tl { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 22px; }
-.tr { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 22px; }
-.bl { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 22px; }
-.br { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 22px; }
+.topBar { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; z-index: 3; }
+.iconBtn {
+  width: 44px; height: 44px; background: none; border: 0; border-radius: 44px; padding: 0; display: inline-flex;
+  align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
+}
+.iconBtn:disabled { opacity: 0.45; }
+/* Shared camera glass (originally the gallery control): one family for gallery, flash and the instruction pill */
+.glass {
+  background: rgba(255,255,255,0.78); backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.55), 0 2px 8px rgba(0,0,0,0.06);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .glass { background: rgba(255,255,255,0.92); } }
+.iconBtn.glass { color: #1f1f1f; filter: none; }
+.flashOn { background: rgba(255,255,255,0.95); color: var(--purple); box-shadow: 0 0 0 2px rgba(255,255,255,0.6), 0 0 14px rgba(255,236,170,0.75); }
+.iconBtn:focus-visible, .galleryBtn:focus-visible, .tapBtn:focus-visible {
+  outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 4px var(--purple);
+}
+.frame { position: absolute; left: 50%; top: 47%; transform: translate(-50%, -50%); width: 68%; max-width: 280px; height: 58%; max-height: 380px; z-index: 1; }
+.corner { position: absolute; width: 30%; height: 26%; border: 1.5px solid #fff; }
+.tl { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 24px; }
+.tr { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 24px; }
+.bl { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 24px; }
+.br { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 24px; }
 .scanLine {
   position: absolute; left: 0; right: 0; height: 18%; top: 10%;
-  background: linear-gradient(180deg, rgba(109,40,217,0.45), rgba(109,40,217,0.18));
-  border-top: 1px solid rgba(109,40,217,0.8);
-  animation: sweep 1.6s ease-in-out infinite alternate;
+  background: linear-gradient(180deg, rgba(109,40,217,0.45), rgba(109,40,217,0.12));
+  border-top: 1.5px solid rgba(109,40,217,0.9);
+  animation: sweep 1.4s ease-in-out infinite alternate;
 }
-@keyframes sweep { from { top: 6%; } to { top: 76%; } }
-.bottomBar { position: absolute; left: 16px; right: 16px; bottom: 20px; display: flex; align-items: center; justify-content: center; z-index: 2; }
+@keyframes sweep { from { top: 4%; } to { top: 78%; } }
+@media (prefers-reduced-motion: reduce) { .scanLine { animation: none; top: 40%; } }
+
+.statusPill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-pill);
+  background: rgba(255,255,255,0.82); color: #2b2929; font-family: var(--serif); font-size: 13px; letter-spacing: -0.26px;
+  backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+}
+
+.controls { position: absolute; left: 16px; right: 16px; bottom: 18px; display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 2; }
+.bottomBar { position: relative; width: 100%; height: 52px; display: flex; align-items: center; justify-content: center; }
+/* The one primary instruction: compact glass pill, centred over Tap to scan; wraps to two lines, never truncates */
+.instructionPill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0; max-width: min(300px, 100%);
+  padding: 7px 14px; border-radius: var(--radius-pill); color: #1f1f1f; text-align: center;
+  font-family: var(--serif); font-size: 14px; line-height: 1.3; letter-spacing: -0.28px;
+}
+.instructionPill span { text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.instructionPill svg { flex-shrink: 0; }
 .galleryBtn {
-  position: absolute; left: 0; width: 40px; height: 40px; border-radius: 40px; border: 0;
-  background: rgba(255,255,255,0.55); display: inline-flex; align-items: center; justify-content: center;
+  position: absolute; left: 0; width: 44px; height: 44px; border-radius: 44px; border: 0;
+  display: inline-flex; align-items: center; justify-content: center;
 }
 .tapBtn {
-  display: inline-flex; align-items: center; gap: 8px; padding: 14px 24px; border: 0; border-radius: var(--radius-pill);
-  background: var(--purple); color: #fff; font-weight: 500; font-size: 14px; letter-spacing: -0.42px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 14px 26px; border: 0; border-radius: var(--radius-pill);
+  background: var(--purple); color: #fff; font-weight: 500; font-size: 15px; letter-spacing: -0.45px;
+  box-shadow: 0 6px 18px rgba(109, 40, 217, 0.35);
 }
-.statusPill {
-  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-pill);
-  background: rgba(255,255,255,0.55); color: #4b4848; font-family: var(--serif); font-size: 12px; letter-spacing: -0.24px;
-  backdrop-filter: blur(4px);
+.tapBtn:disabled { opacity: 0.7; }
+
+.unavailable {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 24px; text-align: center; z-index: 1;
 }
-.guidePill { position: absolute; left: 50%; transform: translateX(-50%); top: 64px; z-index: 2; white-space: nowrap; }
-.below { padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 16px; }
-.instruction { display: flex; gap: 10px; align-items: flex-start; color: var(--muted); font-size: 12px; line-height: 1.5; letter-spacing: -0.24px; }
-.dot { width: 5px; height: 5px; border-radius: 5px; background: var(--purple); margin-top: 7px; flex-shrink: 0; }
-.verifyBtn {
-  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 24px; border: 0;
-  border-radius: var(--radius-pill); background: var(--purple); color: #fff; font-weight: 500; font-size: 14px; letter-spacing: -0.42px;
+.unavailableTitle { font-family: var(--serif); font-size: 18px; color: #1f1f1f; }
+.unavailableBody { font-size: 13px; color: #4b4848; }
+.unavailableBtn {
+  margin-top: 8px; display: inline-flex; align-items: center; gap: 8px; padding: 13px 24px; border: 0; border-radius: var(--radius-pill);
+  background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 15px; letter-spacing: -0.45px;
 }
-.verifyBtn img { width: 20px; height: 20px; }
-.fallbacks { display: flex; flex-direction: column; gap: 10px; }
-.secondaryBtn {
-  width: 100%; padding: 13px 24px; border-radius: var(--radius-pill); border: 1px solid var(--purple-200);
-  background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 14px; letter-spacing: -0.42px;
+
+/* Compact bottom region: the shared evidence checkpoints */
+.tone_ok { color: var(--green); }
+.tone_warn { color: var(--amber); }
+.tone_bad { color: var(--red); }
+.below { flex: 0 0 auto; padding: 14px 16px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+/* Your photos (retake / remove) — a compact manager, not package-side tabs */
+.photosBtn {
+  position: absolute; right: 0; width: 44px; height: 44px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.9); padding: 0;
+  background: rgba(255,255,255,0.7); display: inline-flex; align-items: center; justify-content: center; overflow: visible;
 }
+.photosBtn img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
+.photosCount {
+  position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 20px;
+  background: var(--purple); color: #fff; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+}
+.photosBtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 4px var(--purple); }
+.manage { display: flex; flex-direction: column; gap: 8px; }
+.manageHead { display: flex; align-items: center; justify-content: space-between; font-family: var(--serif); font-size: 15px; }
+.manageList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 168px; overflow-y: auto; }
+.manageItem { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-md); background: var(--surface-2); }
+.manageThumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; background: var(--surface-3); flex-shrink: 0; }
+.manageText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.manageLabel { font-family: var(--serif); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manageNote { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manageWarn { color: var(--red); }
+.manageBtn {
+  width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border);
+  background: #fff; border-radius: 44px; flex-shrink: 0; padding: 0;
+}
+.manageBtn:disabled { opacity: 0.5; }
+.manageBtn:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.continueNote { font-size: 13px; color: var(--muted); text-align: center; }
 .textLink { background: none; border: 0; color: var(--purple); font-size: 13px; text-decoration: underline; padding: 4px; align-self: center; }
-.productFound { font-size: 12px; color: var(--green); background: var(--green-bg); padding: 6px 10px; border-radius: var(--radius-sm); align-self: flex-start; }
-/* Desktop upload — Figma 42:25 (49:2 default, 59:144 failed, 59:207 complete) */
+
+/* Shared shell for the scan page's error / loading states */
 .desktop { padding: 64px var(--page-x) 100px; display: flex; flex-direction: column; align-items: center; gap: 48px; }
 .title { font-family: var(--serif); font-weight: 500; font-size: 40px; letter-spacing: -0.8px; text-align: center; }
 .subtitle { color: var(--muted); font-size: 16px; letter-spacing: -0.32px; text-align: center; margin-top: 12px; }
-.barcodeRow { display: flex; gap: 8px; margin-top: 16px; }
-.input {
-  flex: 1; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2);
-  font-size: 14px; color: #000;
-}
-.input::placeholder { color: var(--placeholder); }
-.error { color: var(--red); font-size: 13px; }
+.error { color: var(--red); font-size: 13px; text-align: center; }
 @media (max-width: 767px) {
   .desktop { padding: 32px 16px 48px; gap: 24px; }
   .title { font-size: 28px; }
+}
+/* Short phones: keep everything on one screen */
+@media (max-height: 640px) {
+  .camera { min-height: 260px; }
+  .controls { bottom: 12px; gap: 8px; }
+  .below { padding-top: 10px; gap: 8px; }
 }

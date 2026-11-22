@@ -73,7 +73,7 @@ Supabase integration is paused by product decision. The MVP runs on infrastructu
 | Database | Local PostgreSQL with the same migrations, RLS, integrity triggers and audit (queries run as `service_role` or `authenticated` + JWT subject) | Supabase Postgres (`DATABASE_URL`) |
 | Auth | Development OTP provider (code shown in the server log; `/api/dev/otp` for tests) + signed httpOnly session cookie. Refused when `APP_ENV=production` | Supabase Auth (`AUTH_PROVIDER=supabase`) |
 | Images | Local private directory (`LOCAL_STORAGE_DIR`, outside the web root), served only through owner- or staff-checked routes; `npm run storage:purge` removes expired/orphaned files | Supabase Storage |
-| AI | `AI_PROVIDER=gemini` (development/evaluation, free tier) or `anthropic`, with `AI_PROVIDER_API_KEY` + `AI_MODEL_ID`; dev stand-in otherwise. Adapters live in `src/lib/server/ai*.ts` behind one `AiProvider` interface; shared instructions and schemas in `ai-shared.ts` | Production provider TBD |
+| AI | `AI_PROVIDER=gemini` (development/evaluation, free tier) or `anthropic`, with `AI_PROVIDER_API_KEY` + `AI_MODEL_ID`; dev stand-in otherwise (`AI_PROVIDER=dev`, `ai-dev-standin.ts`: deterministic fictional fixtures for local use and E2E; refused in production by env validation and by the module itself). Adapters live in `src/lib/server/ai*.ts` behind one `AiProvider` interface; shared instructions and schemas in `ai-shared.ts` | Production provider TBD |
 
 ## Providers
 

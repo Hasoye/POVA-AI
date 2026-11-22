@@ -19,6 +19,18 @@
 .checkDone { color: var(--purple); }
 .checkPending { color: var(--muted-2); }
 .ring { width: 12px; height: 12px; border-radius: 12px; border: 1.5px solid #c9c9cf; display: inline-block; }
+/* Opt-in presentations (mobile scanner). Same lightweight desktop look — check / grey ring + text, no pills;
+   the current checkpoint gets only a purple ring and slightly stronger text. */
+.checkCurrent { color: #1f1f1f; font-weight: 500; }
+.checkCurrent .ring { border-color: var(--purple); border-width: 2px; }
+.checksRow { flex-wrap: nowrap; min-width: 0; width: 100%; overflow: hidden; }
+/* position: relative keeps absolutely positioned sr-only text inside the scroll box (else it widens the page) */
+.checksRow .checksList {
+  position: relative; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  justify-content: safe center; padding: 4px 0;
+}
+.checksRow .checksList::-webkit-scrollbar { display: none; }
+.checksRow .checksList li { position: relative; flex: 0 0 auto; white-space: nowrap; }
 
 /* Empty state: one clear action */
 .empty {

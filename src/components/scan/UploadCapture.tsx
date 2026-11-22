@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { FOUND_LABELS, nextView, QUALITY_GUIDANCE, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
 import { AiChecks } from "./AiChecks";
 import { api, errorText, fileToJpeg, type Progress, type ScanView } from "./api";
@@ -29,20 +29,19 @@ export function UploadCapture(props: {
   onVerify: () => void;
   /** Mobile only: return to camera scanning, which stays the primary path there. */
   onUseCamera?: () => void;
+  /** Local photo previews by image id, shared with the camera scanner (lifted to ScanFlow). */
+  previews: Record<string, string>;
+  setPreviews: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 }) {
-  const { scanId, progress, onProgress } = props;
+  const { scanId, progress, onProgress, previews, setPreviews } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<ScanView | null>(null);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Busy>(null);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<ScanView | null>(null);
   const [announce, setAnnounce] = useState("");
 
-  const urls = useRef(previews);
-  urls.current = previews;
-  useEffect(() => () => Object.values(urls.current).forEach((u) => URL.revokeObjectURL(u)), []);
 
   const views = progress?.images ?? [];
   const ordered = [...views].sort((a, b) => VIEW_ORDER.indexOf(a.view) - VIEW_ORDER.indexOf(b.view));

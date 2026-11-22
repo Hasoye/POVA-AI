@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, errorText, type Progress } from "./api";
 import { CameraCapture } from "./CameraCapture";
 import { UploadCapture } from "./UploadCapture";
@@ -24,6 +24,11 @@ export function ScanFlow() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [mode, setMode] = useState<"camera" | "upload" | null>(null);
   const [cameraFirst, setCameraFirst] = useState(false);
+  // Photo previews (object URLs) by image id, shared by camera and gallery so every view stays visible in both.
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const previewsRef = useRef(previews);
+  previewsRef.current = previews;
+  useEffect(() => () => Object.values(previewsRef.current).forEach((u) => URL.revokeObjectURL(u)), []);
   const [outcome, setOutcome] = useState<{ status: "completed" | "awaiting_auth"; stages: StageState[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,8 +42,12 @@ export function ScanFlow() {
       .catch((e) => { setError(errorText(e)); setPhase("error"); });
   }, []);
 
+  // One verification per scan at a time (auto-verify on mobile, Verify now on desktop). The server also locks
+  // the scan (capturing → analyzing), so a second request could never run a second analysis.
+  const verifying = useRef(false);
   const verifyNow = useCallback(async () => {
-    if (!scanId) return;
+    if (!scanId || verifying.current) return;
+    verifying.current = true;
     setPhase("analyzing");
     setOutcome(null);
     try {
@@ -46,6 +55,7 @@ export function ScanFlow() {
     } catch (e) {
       // The server's evidence gate disagreed (e.g. photos changed in another tab): back to capture, guidance stays current.
       if (e instanceof ApiError && e.code === "evidence_required") {
+        verifying.current = false; // evidence changed; allow a new attempt once it is sufficient again
         setPhase("capture");
         return;
       }
@@ -79,11 +89,13 @@ export function ScanFlow() {
   const capture =
     scanId && mode === "camera" ? (
       <CameraCapture scanId={scanId} progress={progress} onProgress={setProgress} onVerify={verifyNow}
+        previews={previews} setPreviews={setPreviews}
         onUseUpload={() => setMode("upload")} onClose={() => router.push("/")} />
     ) : scanId && mode === "upload" ? (
       <>
         <Nav />
         <UploadCapture scanId={scanId} progress={progress} onProgress={setProgress} onVerify={verifyNow}
+          previews={previews} setPreviews={setPreviews}
           onUseCamera={cameraFirst ? () => setMode("camera") : undefined} />
         <Footer />
       </>

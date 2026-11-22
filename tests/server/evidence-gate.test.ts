@@ -48,6 +48,31 @@ describe("no drift between frontend and server", () => {
   });
 });
 
+describe("the mobile scanner holds no evidence rules of its own", () => {
+  it("consumes server progress (next view) and the shared eligibility function only", () => {
+    const cam = src("src/components/scan/CameraCapture.tsx");
+    expect(cam).toMatch(/progress\.next/);
+    expect(cam).toMatch(/verificationEligibility\(progress\)/);
+    expect(cam).not.toMatch(/\b(scanProgress|nextView|requiredEvidence|MIN_BARCODE_ATTEMPTS|barcodeAttempts|requireBatchExpiry)\b/);
+    expect(cam).not.toMatch(/inputMode="numeric"|barcode number/i);
+  });
+
+  it("desktop and mobile show the SAME evidence checkpoints (one component, one state), not package-side chips", () => {
+    const cam = src("src/components/scan/CameraCapture.tsx");
+    const upload = src("src/components/scan/UploadCapture.tsx");
+    for (const c of [cam, upload]) expect(c).toMatch(/<AiChecks progress=\{progress\}/);
+    expect(cam).toMatch(/current=\{currentTargets\}/);
+    expect(cam).toMatch(/next\?\.targets/); // emphasis comes from the shared next step
+    expect(cam).not.toMatch(/view-chip/);
+    // Auto-verification is driven only by the shared eligibility over server progress, guarded to fire once.
+    expect(cam).toMatch(/const complete = eligibility\?\.mode === "complete"/);
+    expect(cam).toMatch(/autoStarted\.current = true;\s*onVerify\(\)/);
+    expect(cam).not.toMatch(/data-testid="verify-now"/);
+    const checks = src("src/components/scan/AiChecks.tsx");
+    expect(checks).toMatch(/progress\?\.items/); // checkpoint state = server progress items
+  });
+});
+
 describe("the public gate cannot be bypassed from the request", () => {
   const publicRoute = src("src/app/api/scans/[id]/analyze/route.ts");
   it("the public verify route reads nothing from the request (no body, query or header flags)", () => {

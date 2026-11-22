@@ -22,13 +22,28 @@
   .nav { padding: 12px 16px; }
   .logo { width: 32px; height: 32px; }
   .links, .cta { display: none; }
-  .menuButton { display: inline-flex; }
+  .menuButton { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; margin-right: -10px; }
+  /* Mobile menu: link group → account action → CTA, on one 8px rhythm. Desktop tokens only. */
   .menu {
-    display: flex; flex-direction: column; gap: 4px; position: absolute; left: 0; right: 0; top: 100%;
-    background: #fff; border-bottom: 1px solid var(--border); padding: 8px 16px 20px;
-    box-shadow: 0 12px 24px rgba(0,0,0,0.06);
+    display: flex; flex-direction: column; position: absolute; left: 0; right: 0; top: 100%;
+    background: #fff; border-bottom: 1px solid var(--border); box-shadow: 0 12px 24px rgba(0,0,0,0.06);
+    padding: 8px 16px max(20px, env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 57px); overflow-y: auto;
   }
-  .menu .linkButton { text-align: left; padding: 12px 0; font-weight: 500; font-size: 16px; color: var(--muted); letter-spacing: -0.48px; }
-  .menu a { padding: 12px 0; font-weight: 500; font-size: 16px; color: var(--muted); letter-spacing: -0.48px; }
-  .menu .cta { display: inline-flex; justify-content: center; margin-top: 8px; }
+  .menuGroup { display: flex; flex-direction: column; }
+  /* Same typography and colour as the desktop .links (500 · 16px · --muted), with a 48px tap target */
+  .menuLink {
+    display: flex; align-items: center; min-height: 48px; padding: 0; background: none; border: 0; text-align: left; width: 100%;
+    font-family: var(--sans); font-weight: 500; font-size: 16px; line-height: 1.25; letter-spacing: -0.48px; color: var(--muted);
+  }
+  .menuLink[aria-current="page"] { color: #000; }
+  .menuLink[aria-current="page"]::before {
+    content: ""; width: 6px; height: 6px; border-radius: 6px; background: var(--purple); margin-right: 10px; flex-shrink: 0;
+  }
+  /* Account action: separated from navigation, same type, understated */
+  .menuAccount { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-2); }
+  .menuAccountLink { cursor: pointer; }
+  /* The desktop CTA (.cta) at full width: same purple-50 background, purple text and arrow, weight and radius */
+  .menuCta { display: flex; justify-content: center; width: 100%; margin-top: 16px; padding: 14px 24px; }
+  .menuCta img { width: 28px; height: 28px; }
 }

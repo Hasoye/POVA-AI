@@ -43,6 +43,17 @@ export const CAPTURE_PROMPTS: Record<CaptureRequest, string> = {
   rotate_slowly: "Slowly rotate the bottle."
 };
 
+/** Capture feedback for a poor photo: what's wrong + how to fix it. Poor photos never count against the product. */
+export const QUALITY_FEEDBACK: Record<QualityIssue, { title: string; body: string }> = {
+  blur: { title: "Too blurry", body: "Hold your phone steady and try again." },
+  motion_blur: { title: "Too blurry", body: "Hold your phone steady and try again." },
+  poor_lighting: { title: "Too dark", body: "Move to better light and try again." },
+  glare: { title: "Too much glare", body: "Tilt the product away from the light." },
+  too_far: { title: "Too far away", body: "Move closer to the product." },
+  out_of_frame: { title: "Product cut off", body: "Keep the full package in frame." },
+  text_hidden: { title: "Label not readable", body: "Turn the label towards the camera." }
+};
+
 export const QUALITY_GUIDANCE: Record<QualityIssue, string> = {
   blur: "Hold steady.",
   motion_blur: "Hold steady.",
@@ -207,8 +218,12 @@ export interface NextView {
   reason: string;
   /** Contextual button label, e.g. "Upload back view". */
   action: string;
-  /** Short label for the empty slot in the views grid. */
+  /** Short label for the empty slot in the views grid / the current camera checkpoint. */
   slotLabel: string;
+  /** One short camera instruction (the scanner shows one line at a time, never a paragraph). */
+  short: string;
+  /** The evidence checkpoints this step is collecting (lets any screen emphasise the relevant checkpoint). */
+  targets: EvidenceItem[];
 }
 
 /**
@@ -224,14 +239,36 @@ export function nextView(
   barcodeAttempts = 0,
   barcodeNeededFor: BarcodeNeed | null = null
 ): NextView {
+  const v = chooseNextView(type, captured, missing, usableCount, barcodeAttempts, barcodeNeededFor);
+  return { ...v, targets: VIEW_TARGETS[v.view].filter((i) => missing.includes(i)) };
+}
+
+const VIEW_TARGETS: Record<ViewKind, EvidenceItem[]> = {
+  front: ["product_identity", "packaging"],
+  back: ["barcode", "manufacturer"],
+  side: ["barcode", "manufacturer"],
+  barcode: ["barcode"],
+  manufacturer: ["manufacturer"],
+  expiry: ["batch_expiry"],
+  extra: []
+};
+
+function chooseNextView(
+  type: PackagingType | null | undefined,
+  captured: Set<EvidenceItem>,
+  missing: EvidenceItem[],
+  usableCount: number,
+  barcodeAttempts: number,
+  barcodeNeededFor: BarcodeNeed | null
+): Omit<NextView, "targets"> {
   const form = packageForm(type);
   const round = form === "round" || form === "can";
   const noun = form === "box" ? "box" : form === "can" ? "can" : form === "round" ? "product" : "package";
 
   if (!captured.has("product_identity") || !captured.has("packaging")) {
     return usableCount === 0
-      ? { view: "front", request: "show_front", title: "Start with the front", reason: "The side with the brand and product name helps us identify it.", action: "Upload front view", slotLabel: "Front" }
-      : { view: "front", request: "show_front", title: "Next: Front of the product", reason: "We still need a clear view of the brand and product name.", action: "Upload front view", slotLabel: "Front" };
+      ? { view: "front", request: "show_front", title: "Start with the front", reason: "The side with the brand and product name helps us identify it.", action: "Upload front view", slotLabel: "Front", short: "Show the front of the product" }
+      : { view: "front", request: "show_front", title: "Next: Front of the product", reason: "We still need a clear view of the brand and product name.", action: "Upload front view", slotLabel: "Front", short: "Show the front of the product" };
   }
 
   const needBarcode = missing.includes("barcode");
@@ -242,13 +279,13 @@ export function nextView(
   if (needBarcode && needMaker) {
     if (!triedBack) {
       return round
-        ? { view: "back", request: "show_back_label", title: "Next: Back label", reason: `Turn the ${noun} round. We need the barcode and manufacturer details.`, action: "Upload back label", slotLabel: "Back label" }
-        : { view: "back", request: "show_back_label", title: `Next: Back of the ${noun}`, reason: "We need the barcode and manufacturer details.", action: "Upload back view", slotLabel: "Back" };
+        ? { view: "back", request: "show_back_label", title: "Next: Back label", reason: `Turn the ${noun} round. We need the barcode and manufacturer details.`, action: "Upload back label", slotLabel: "Back label", short: "Show the back label" }
+        : { view: "back", request: "show_back_label", title: `Next: Back of the ${noun}`, reason: "We need the barcode and manufacturer details.", action: "Upload back view", slotLabel: "Back", short: `Show the back of the ${noun}` };
     }
     if (form === "box" || round) {
-      return { view: "side", request: round ? "rotate_slowly" : "show_back_label", title: "Next: Another side", reason: round ? `Turn the ${noun} a little further. The barcode and manufacturer details weren't in the photos so far.` : "The barcode and manufacturer details weren't in the photos so far. They're often on a side panel.", action: "Upload another side", slotLabel: "Side" };
+      return { view: "side", request: round ? "rotate_slowly" : "show_back_label", title: "Next: Another side", reason: round ? `Turn the ${noun} a little further. The barcode and manufacturer details weren't in the photos so far.` : "The barcode and manufacturer details weren't in the photos so far. They're often on a side panel.", action: "Upload another side", slotLabel: "Side", short: round ? "Rotate slightly to show the label" : "Show a side panel" };
     }
-    return { view: "back", request: "show_back_label", title: "One more try: Back of the package", reason: "We couldn't read the barcode or manufacturer details. Upload a closer, sharper photo of the back.", action: "Upload back view", slotLabel: "Back" };
+    return { view: "back", request: "show_back_label", title: "One more try: Back of the package", reason: "We couldn't read the barcode or manufacturer details. Upload a closer, sharper photo of the back.", action: "Upload back view", slotLabel: "Back", short: "Move closer to the back label" };
   }
   if (needBarcode) {
     return triedBack
@@ -261,12 +298,13 @@ export function nextView(
                 ? "Your photos show different product details, so we need the barcode to confirm the product. Move close so the barcode fills the photo, hold steady and avoid glare."
                 : "We still couldn't read the barcode clearly. Move close so the barcode fills the photo, hold steady and avoid glare."
             : "We couldn't read the barcode clearly. Upload a closer photo of the barcode.",
-          action: "Upload barcode photo", slotLabel: "Barcode"
+          action: "Upload barcode photo", slotLabel: "Barcode",
+          short: barcodeAttempts >= MIN_BARCODE_ATTEMPTS ? "Keep the barcode flat and in frame" : "Move closer to the barcode"
         }
-      : { view: "barcode", request: "show_barcode", title: round ? "Next: Barcode side" : "Next: Barcode", reason: round ? `Turn the ${noun} to show the barcode.` : "We need to read the barcode.", action: round ? "Upload barcode side" : "Upload barcode photo", slotLabel: "Barcode" };
+      : { view: "barcode", request: "show_barcode", title: round ? "Next: Barcode side" : "Next: Barcode", reason: round ? `Turn the ${noun} to show the barcode.` : "We need to read the barcode.", action: round ? "Upload barcode side" : "Upload barcode photo", slotLabel: "Barcode", short: round ? "Turn to show the barcode" : "Show the barcode" };
   }
   if (needMaker) {
-    return { view: "manufacturer", request: "show_manufacturer_details", title: "One more detail needed: Manufacturer", reason: "Upload the part of the label that says who made the product and where.", action: "Upload manufacturer label", slotLabel: "Manufacturer" };
+    return { view: "manufacturer", request: "show_manufacturer_details", title: "One more detail needed: Manufacturer", reason: "Upload the part of the label that says who made the product and where.", action: "Upload manufacturer label", slotLabel: "Manufacturer", short: "Show the manufacturer details" };
   }
   // Only batch/expiry left (required for some categories such as medicines).
   return {
@@ -275,7 +313,8 @@ export function nextView(
     title: "One more detail needed: Batch and expiry",
     reason: form === "box" || form === "can" ? "Products like this need the batch number and expiry date. They're often on the bottom or an end flap." : "Products like this need the batch number and expiry date. Move close so the printing is readable.",
     action: "Upload expiry details",
-    slotLabel: "Batch/expiry"
+    slotLabel: "Batch/expiry",
+    short: "Show the batch and expiry area"
   };
 }
 
