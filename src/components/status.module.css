@@ -1,0 +1,14 @@
+/* Shared status chips — verdict tones match the result hero; confidence is neutral so it never reads as a verdict. */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill);
+  font-size: 12px; font-weight: 500; letter-spacing: -0.12px; line-height: 1.4; white-space: nowrap;
+}
+.good { background: var(--green-bg); color: var(--green); }
+.manufacturer { background: var(--green-icon); color: #fff; }
+.bad { background: var(--red-bg); color: var(--red); }
+.review { background: var(--amber-bg); color: var(--amber); }
+.neutral { background: var(--surface-3); color: #3d3a3a; }
+.confidence { background: #fff; color: #3d3a3a; border: 1px solid var(--border); }
+.c_high svg { color: var(--green-icon); }
+.c_moderate svg { color: var(--amber); }
+.c_low svg { color: var(--muted-2); }

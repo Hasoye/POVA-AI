@@ -1,0 +1,34 @@
+/* Figma 50:81 "Nav" */
+.nav {
+  position: sticky; top: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px var(--page-x);
+  background: linear-gradient(90deg, rgba(251,251,253,0.6), rgba(250,250,250,0.6));
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--border);
+}
+.logo { width: 42px; height: 42px; border-radius: 70px; background: var(--purple); flex-shrink: 0; }
+.links { display: flex; gap: 32px; align-items: center; font-weight: 500; font-size: 16px; letter-spacing: -0.48px; color: var(--muted); }
+.cta {
+  display: inline-flex; align-items: center; gap: 8px; padding: 16px 32px; border-radius: var(--radius-pill);
+  background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 18px; letter-spacing: -0.54px;
+}
+.linkButton { background: none; border: 0; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
+.linkButton:hover { color: #3d3a3a; }
+@media (max-width: 960px) { .links { gap: 20px; font-size: 15px; } .cta { padding: 14px 22px; font-size: 16px; } }
+.menuButton { display: none; background: none; border: 0; padding: 6px; }
+.menu { display: none; }
+@media (max-width: 767px) {
+  .nav { padding: 12px 16px; }
+  .logo { width: 32px; height: 32px; }
+  .links, .cta { display: none; }
+  .menuButton { display: inline-flex; }
+  .menu {
+    display: flex; flex-direction: column; gap: 4px; position: absolute; left: 0; right: 0; top: 100%;
+    background: #fff; border-bottom: 1px solid var(--border); padding: 8px 16px 20px;
+    box-shadow: 0 12px 24px rgba(0,0,0,0.06);
+  }
+  .menu .linkButton { text-align: left; padding: 12px 0; font-weight: 500; font-size: 16px; color: var(--muted); letter-spacing: -0.48px; }
+  .menu a { padding: 12px 0; font-weight: 500; font-size: 16px; color: var(--muted); letter-spacing: -0.48px; }
+  .menu .cta { display: inline-flex; justify-content: center; margin-top: 8px; }
+}

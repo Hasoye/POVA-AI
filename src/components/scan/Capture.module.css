@@ -1,0 +1,141 @@
+/* Guided upload — shared by desktop and the secondary mobile upload path. Tokens from globals.css (Figma P.O.V.A system). */
+.page { padding: 36px var(--page-x) 72px; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.head { text-align: center; }
+.title { font-family: var(--serif); font-weight: 500; font-size: 40px; letter-spacing: -0.8px; }
+.subtitle { color: var(--muted); font-size: 16px; letter-spacing: -0.32px; margin-top: 8px; }
+
+.card {
+  width: 880px; max-width: 100%; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; transition: border-color 150ms, background 150ms;
+}
+.cardDrag { border-color: var(--purple); background: var(--purple-50); }
+.cardTop { display: flex; flex-direction: column; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border-2); }
+.identified { font-size: 12px; color: var(--muted); letter-spacing: -0.24px; }
+
+/* Compact, read-only AI checks */
+.checks { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.checksList { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.checksList li { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; letter-spacing: -0.26px; }
+.checkDone { color: var(--purple); }
+.checkPending { color: var(--muted-2); }
+.ring { width: 12px; height: 12px; border-radius: 12px; border: 1.5px solid #c9c9cf; display: inline-block; }
+
+/* Empty state: one clear action */
+.empty {
+  min-height: 280px; border: 1.5px dashed #d4d4d8; border-radius: var(--radius-lg); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; gap: 16px; padding: 32px 20px;
+}
+/* Subheading: a step label, clearly below the page heading */
+.subheading { font-family: var(--sans); font-weight: 600; font-size: 17px; letter-spacing: -0.34px; color: #1f1f1f; }
+.formats { color: var(--muted-2); font-size: 12px; margin-top: -6px; }
+.uploadIcon { display: block; flex-shrink: 0; }
+
+/* Views grid */
+.views {
+  list-style: none; margin: 0; padding: 0 0 4px; display: grid; grid-auto-flow: column; grid-auto-columns: 172px; gap: 12px;
+  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin;
+}
+.view { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: #fff; min-width: 0; scroll-snap-align: start; }
+.viewRetake { border-color: #f1c9c9; }
+.thumb {
+  position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; border: 0; padding: 0; background: var(--surface-3); cursor: zoom-in; overflow: hidden;
+}
+.thumb:disabled { cursor: default; }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumbGone { display: flex; height: 100%; align-items: center; justify-content: center; color: var(--muted-2); font-size: 12px; }
+.thumbBusy {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: rgba(255,255,255,0.78); color: #3d3a3a; font-size: 12px;
+}
+.viewBody { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.viewLabel { display: flex; align-items: center; gap: 6px; font-family: var(--serif); font-size: 14px; letter-spacing: -0.3px; color: #000; }
+.ok { display: inline-flex; color: var(--purple); }
+.warnTag { font-family: var(--sans); font-size: 10px; font-weight: 500; color: var(--red); background: var(--red-bg); border-radius: var(--radius-pill); padding: 2px 8px; }
+.found { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); letter-spacing: -0.24px; flex: 1; }
+.found li::before { content: "✓"; color: var(--purple); margin-right: 6px; font-size: 11px; }
+.found .foundNone::before { content: "–"; color: var(--muted-2); }
+.found .foundWarn { color: var(--red); }
+.found .foundWarn::before { content: "!"; color: var(--red); font-weight: 600; }
+.viewActions { display: flex; gap: 6px; padding-top: 2px; }
+.viewActions button {
+  display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: #fff; border-radius: var(--radius-pill);
+  padding: 5px 10px; font-size: 12px; color: #3d3a3a;
+}
+.viewActions button:hover:not(:disabled) { border-color: #c9c9cf; }
+/* Remove is icon-only in the compact cards (accessible name "Remove <view>"), so no label is ever clipped. */
+.removeText { display: none; }
+.viewActions [data-testid="remove-view"] { padding: 5px 9px; }
+.viewActions button:disabled { opacity: 0.5; }
+.slot { border-style: dashed; border-width: 1.5px; border-color: var(--purple-200); background: #fff; }
+.slotBtn {
+  flex: 1; min-height: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  border: 0; background: transparent; padding: 16px;
+}
+.slotBtn:hover:not(:disabled) { background: var(--purple-50); }
+.slotIcon { width: 44px; height: 44px; border-radius: var(--radius-md); background: var(--purple-50); display: inline-flex; align-items: center; justify-content: center; }
+.slotHint { font-size: 12px; color: var(--purple); }
+
+/* Next-step guidance */
+.guide { display: flex; flex-direction: column; gap: 12px; }
+.nextRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--surface-2);
+  border-radius: var(--radius-md); padding: 14px 18px;
+}
+.nextTitle { display: flex; align-items: center; gap: 8px; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: -0.36px; color: #000; }
+.nextReason { color: var(--muted); font-size: 14px; line-height: 1.5; letter-spacing: -0.28px; margin-top: 4px; max-width: 520px; }
+
+/* Buttons — secondary matches the "Try it for free" filled treatment; primary matches "Verify now" */
+.secondaryCta {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; padding: 13px 24px; border: 0;
+  border-radius: var(--radius-pill); background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 15px; letter-spacing: -0.45px;
+  white-space: nowrap; transition: background 150ms;
+}
+.secondaryCta:hover:not(:disabled) { background: #ebdfff; }
+.secondaryCta:disabled { opacity: 0.6; }
+.primaryCta {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; padding: 14px 28px; border: 0;
+  border-radius: var(--radius-pill); background: var(--purple); color: #fff; font-weight: 500; font-size: 15px; letter-spacing: -0.45px; white-space: nowrap;
+}
+.primaryCta:disabled { opacity: 0.6; }
+.block { width: 100%; padding: 15px 28px; font-size: 16px; }
+.secondaryCta:focus-visible, .primaryCta:focus-visible, .viewActions button:focus-visible, .slotBtn:focus-visible, .thumb:focus-visible {
+  outline: 2px solid var(--purple); outline-offset: 2px;
+}
+
+.fallback { font-size: 13px; color: var(--muted); }
+.textLink { background: none; border: 0; color: var(--purple); font-size: 13px; text-decoration: underline; padding: 2px; }
+.error { color: var(--red); font-size: 13px; }
+
+.spinner {
+  width: 16px; height: 16px; border-radius: 16px; border: 2px solid var(--purple-200); border-top-color: var(--purple);
+  animation: spin 800ms linear infinite; display: inline-block; flex-shrink: 0;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--purple-200); border-right-color: var(--purple); } }
+
+.lightbox {
+  position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; padding: 48px 16px;
+}
+.lightbox img { max-width: min(920px, 100%); max-height: 100%; object-fit: contain; border-radius: var(--radius-sm); }
+.lightboxClose { position: absolute; top: 16px; right: 16px; background: rgba(255,255,255,0.15); border: 0; border-radius: 40px; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+
+@media (max-width: 1100px) { .page { padding-left: 32px; padding-right: 32px; } }
+@media (max-width: 767px) {
+  .page { padding: 24px 16px 40px; gap: 20px; }
+  .title { font-size: 28px; letter-spacing: -0.56px; }
+  .subtitle { font-size: 14px; margin-top: 8px; }
+  .card { padding: 14px 14px 18px; gap: 18px; }
+  .cardTop { padding-bottom: 12px; }
+  .empty { min-height: 240px; }
+  /* Compact horizontal cards; the strip scrolls inside the card, never the page. */
+  .views { grid-auto-columns: 148px; gap: 10px; margin: 0 -14px; padding: 0 14px 4px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .views::-webkit-scrollbar { display: none; }
+  .viewBody { padding: 10px; gap: 6px; }
+  .viewLabel { font-size: 14px; }
+  .viewActions button { padding: 5px 10px; font-size: 12px; }
+  .slotBtn { min-height: 200px; }
+  .nextRow { flex-direction: column; align-items: stretch; padding: 14px; gap: 12px; }
+  .nextTitle { font-size: 16px; }
+  .nextReason { font-size: 13px; }
+  .secondaryCta, .primaryCta { width: 100%; }
+}

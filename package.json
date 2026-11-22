@@ -1,0 +1,52 @@
+{
+  "name": "pova",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:db": "bash scripts/test-db.sh",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run check:secrets",
+    "test:e2e": "bash scripts/e2e.sh",
+    "db:dev": "node scripts/dev-db.ts",
+    "test:e2e:real": "bash scripts/e2e-real.sh",
+    "storage:purge": "node scripts/purge-storage.ts",
+    "test:storage": "bash scripts/test-storage-purge.sh",
+    "eval:ai": "node scripts/eval-ai.ts",
+    "test:gemini-mock": "node scripts/test-gemini-mock.ts",
+    "test:eval-internal": "node scripts/test-eval-internal.ts"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-serif": "^5.3.0",
+    "@fontsource/work-sans": "^5.3.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.119.2",
+    "next": "^16.4.6",
+    "postgres": "^4.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1",
+    "sharp": "^0.35.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  }
+}

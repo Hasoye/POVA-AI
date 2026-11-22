@@ -1,0 +1,14 @@
+/* Figma 20:2421 */
+.footer { background: var(--purple); color: #fff; padding: 100px var(--page-x); display: flex; justify-content: center; }
+.inner { width: 800px; max-width: 100%; display: flex; align-items: flex-start; justify-content: space-between; }
+.logo { width: 42px; height: 42px; border-radius: 70px; background: #fff; flex-shrink: 0; }
+.col { display: flex; flex-direction: column; gap: 16px; }
+.title { font-weight: 500; font-size: 20px; letter-spacing: -0.6px; text-transform: uppercase; }
+.item { font-size: 14px; letter-spacing: -0.42px; }
+@media (max-width: 767px) {
+  .footer { padding: 32px 16px 40px; justify-content: flex-start; }
+  .inner { flex-direction: column; gap: 32px; }
+  .title { font-size: 16px; }
+  .col { gap: 12px; }
+  .item { font-size: 12px; }
+}

@@ -1,0 +1,27 @@
+# dependencies
+node_modules/
+# next
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+# env — never commit real secrets (PRD §49)
+.env
+.env.*
+!.env.example
+# supabase local
+supabase/.branches/
+supabase/.temp/
+# misc
+coverage/
+.DS_Store
+*.log
+*.pem
+*.key
+
+# local dev storage
+.data/
+
+# test output
+test-results/
+playwright-report/

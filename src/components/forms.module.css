@@ -1,0 +1,27 @@
+/* Form card — Figma 178:780 "Notify us about this product" (inputs, upload tile, submit). */
+.card { background: var(--surface-2); border-radius: var(--radius-lg); padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
+.cardTitle { font-family: var(--serif); font-weight: 400; font-size: 20px; letter-spacing: -0.4px; text-align: center; }
+.cardSub { color: var(--muted); font-size: 13px; line-height: 1.6; text-align: center; }
+.field { display: flex; flex-direction: column; gap: 8px; }
+.label { font-size: 14px; color: #000; letter-spacing: -0.28px; }
+.optional { color: var(--muted-2); font-size: 12px; }
+.input, .textarea {
+  width: 100%; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--border); background: #fff;
+  font-size: 14px; color: #000; font-family: var(--sans);
+}
+.textarea { min-height: 96px; resize: vertical; }
+.input::placeholder, .textarea::placeholder { color: var(--placeholder); }
+.upload {
+  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; border-radius: var(--radius-md);
+  background: var(--purple-50); color: var(--purple); font-family: var(--serif); font-size: 14px; border: 0; cursor: pointer;
+}
+.fileList { font-size: 12px; color: var(--muted); }
+.hint { color: var(--muted-2); font-size: 11px; line-height: 1.5; }
+.submit {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 24px; border: 0;
+  border-radius: var(--radius-pill); background: var(--purple); color: #fff; font-weight: 500; font-size: 15px;
+}
+.submit:disabled { opacity: 0.6; }
+.submit img { width: 20px; height: 20px; }
+.error { color: var(--red); font-size: 13px; }
+.done { background: var(--surface-2); border-radius: var(--radius-lg); padding: 24px 20px; display: flex; flex-direction: column; gap: 12px; text-align: center; }

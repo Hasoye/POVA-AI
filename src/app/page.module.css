@@ -1,0 +1,77 @@
+/* Figma 7:192 (desktop 1440) and 158:781 (mobile 375). */
+.hero { position: relative; padding: 150px var(--page-x) 150px; display: flex; justify-content: center; background: #fff; }
+.heroInner { width: 800px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 32px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: var(--radius-pill);
+  border: 1px solid var(--border); background: #fff; color: var(--purple); font-size: 16px; letter-spacing: -0.48px;
+}
+.headline { font-family: var(--serif); font-weight: 400; font-size: 64px; line-height: 1.2; letter-spacing: -1.92px; text-align: center; }
+.headline em { font-style: normal; color: var(--purple); font-weight: 500; }
+.stampSlot { position: absolute; left: calc(50% + 356px); top: 251px; width: 136px; height: 136px; }
+.primary {
+  display: inline-flex; align-items: center; gap: 8px; padding: 16px 32px; border-radius: var(--radius-pill); border: 0;
+  background: var(--purple); color: #fff; font-weight: 500; font-size: 18px; letter-spacing: -0.54px;
+}
+
+.how { background: var(--purple); padding: 64px var(--page-x); display: flex; flex-direction: column; gap: 64px; align-items: center; }
+.h2 { font-family: var(--serif); font-weight: 500; font-size: 48px; letter-spacing: -0.96px; text-align: center; line-height: normal; }
+.how .h2 { color: #fff; }
+.accent { color: var(--purple); }
+.steps { display: flex; gap: 16px; justify-content: center; width: 1040px; max-width: 100%; }
+.step {
+  background: #fff; border: 1px solid #fff; border-radius: var(--radius-card); padding: 32px; width: 336px; height: 450px;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.stepNum {
+  width: 64px; height: 64px; border-radius: var(--radius-pill); background: var(--purple-50); color: var(--purple);
+  font-family: var(--serif); font-size: 32px; letter-spacing: -0.96px; display: flex; align-items: center; justify-content: center;
+}
+.stepTitle { font-family: var(--serif); font-weight: 400; font-size: 32px; line-height: 1.5; letter-spacing: -0.96px; margin-top: 16px; }
+.stepText { color: var(--muted); font-size: 16px; line-height: 1.5; letter-spacing: -0.48px; margin-top: 8px; }
+.stepIcon { align-self: flex-end; }
+
+.numbers { padding: 64px var(--page-x); display: flex; flex-direction: column; gap: 64px; align-items: center; }
+.statGrid { display: flex; gap: 16px; width: 1040px; max-width: 100%; }
+.statCol { display: flex; flex-direction: column; gap: 16px; flex: 1; }
+.stat {
+  position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--radius-card);
+  padding: 32px; display: flex; flex-direction: column; gap: 12px;
+}
+.statTall { width: 408px; min-height: 384px; }
+.statValue { font-family: var(--serif); font-size: 32px; line-height: 1.5; letter-spacing: -0.96px; }
+.statText { color: var(--muted); font-size: 20px; line-height: 1.5; letter-spacing: -0.6px; max-width: 360px; position: relative; }
+.squares { position: absolute; left: 384px; top: 52px; display: block; }
+.squares span {
+  position: absolute; top: 0; width: 183.71px; height: 183.71px;
+  background: linear-gradient(180deg, rgba(241,240,242,0.1), rgba(109,40,217,0.1));
+}
+.dots { display: none; }
+
+@media (max-width: 1240px) {
+  .stampSlot { display: none; }
+  .steps { flex-wrap: wrap; }
+}
+@media (max-width: 767px) {
+  .hero { padding: 40px 16px 48px; }
+  .heroInner { gap: 24px; }
+  .badge { font-size: 10px; padding: 6px 12px; gap: 6px; }
+  .badge img { width: 16px; height: 11px; }
+  .headline { font-size: 36px; letter-spacing: -1.08px; }
+  .primary { font-size: 14px; padding: 12px 24px; }
+  .primary img { width: 24px; height: 24px; }
+  .how, .numbers { padding: 48px 16px; gap: 40px; }
+  .h2 { font-size: 32px; letter-spacing: -0.64px; }
+  .steps { flex-direction: column; }
+  .step { width: 100%; height: 400px; padding: 32px; }
+  .stepTitle { font-size: 24px; letter-spacing: -0.72px; }
+  .stepText { font-size: 14px; }
+  .statGrid { overflow-x: auto; scroll-snap-type: x mandatory; width: calc(100% + 16px); margin-right: -16px; padding-right: 16px; }
+  .statCol { display: contents; }
+  .stat, .statTall { flex: 0 0 300px; min-height: 300px; width: 300px; scroll-snap-align: start; }
+  .statValue { font-size: 24px; }
+  .statText { font-size: 14px; }
+  .squares { display: none; }
+  .dots { display: flex; gap: 6px; justify-content: center; margin-top: -24px; }
+  .dots span { width: 6px; height: 6px; border-radius: 6px; background: var(--purple-200); }
+  .dots span:first-child { background: var(--purple); }
+}
