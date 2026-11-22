@@ -35,7 +35,7 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
 | 19 | Supabase vs local backend | Temporary local backend (Postgres, private local storage, dev OTP, real AI) behind provider interfaces; Supabase later | `src/lib/server/*` |
 | 20 | Staff sign-in and MFA | Staff use email OTP (dev provider for now). PRD §48 asks for MFA on privileged accounts "where possible": enable Supabase MFA for staff when Supabase returns | `/admin/login` |
 | 21 | When an emerging anomaly cluster is queued for human review | After the same unexplained difference appears in **3** scans of a variant | `ANOMALY_REVIEW_THRESHOLD` |
-| 22 | Verification request form (Figma has email + image upload fields) | The user is already verified and the scan photos are attached, so the form asks only product name and manufacturer, and doesn't promise an email notification | result page |
+| 22 | Verification request form (Figma has email + image upload fields) | The user is already verified and the scan photos are attached, so the form asks only product name and manufacturer, and doesn't promise an email notification. **Superseded 2026-11-22 for Product Not Found requests — see "Product not found + retry flow" below.** | result page |
 | 23 | Scan history, report form, admin UI | No Figma frames were inspected for these (Figma limit / no admin designs); built from the existing components and tokens | — |
 | 24 | Per-client rate limits without a trusted proxy | Forwarding headers are ignored unless `TRUST_PROXY_HEADERS=1`; locally all clients share one stricter limit | `src/lib/server/http.ts` |
 | 25 | Retention | `npm run storage:purge` deletes unverified pre-auth scans after 24h and orphaned files. Raw-image retention for completed scans still needs your decision (#9) | `scripts/purge-storage.ts` |
@@ -47,4 +47,59 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
 | 9, 25 | **Raw scan photos: 30 days** for normal completed scans, configurable. Evidence, verdicts, confidence, provenance and audit follow their own retention. Photos are **not** auto-deleted when the scan is reported (report not dismissed), has an open review, is on a staff investigation hold, or contributes to a cluster/pattern still under investigation. Approved reference/evidence assets are separate files and are never purged by this policy. | `system_config.retention.raw_scan_image_days` (30); `public.scan_images_due_for_purge(days)` is the single definition; `npm run storage:purge` deletes files and sets `scan_images.purged_at`; staff hold in Admin → review |
 | 20 | **Staff email OTP is approved for development/MVP only.** Stronger staff authentication and MFA are **required before any public production launch** (see security-privacy.md). | No change now |
 | 21 | **Emerging-pattern review at 5 independent qualifying scans.** Repeat scans by one user count once; unverified (unclaimed) scans don't count. Staff can investigate below 5. Reaching 5 only queues a review; it never confirms anything. | `system_config.intelligence.cluster_review_threshold` (5); `public.refresh_cluster()` counts distinct verified users; recomputed when results are saved and when a pre-auth scan is claimed |
-| 22 | **Verification request form approved:** no email re-entry and no duplicate photo uploads; the scan's photos are reused. Reviewers can ask for more evidence later. | No change |
+| 22 | **Verification request form approved:** no email re-entry and no duplicate photo uploads; the scan's photos are reused. Reviewers can ask for more evidence later. **Updated 2026-11-22 for Product Not Found requests only** (new design): see "Product not found + retry flow" below. | Superseded for Product Not Found |
+
+## Product not found + retry flow (2026-11-22, product owner)
+- **Product not found** (`nextAction = request_product_verification`) is a dedicated page, not a verdict screen. It always says the product is not necessarily fake.
+- **Intentional update to decision 22 (Product Not Found notification requests only).** The supplied Product Not Found design adds a notification email and an optional image upload, so decision 22 ("no email re-entry, no duplicate photo uploads") no longer holds for this one request type:
+  - **Email:** users who verified by email get their account email prefilled. They may edit it for this request. Phone-verified users may enter one. It is stored per request in `product_verification_requests.notify_email` (format-checked in the DB) and is used only to tell them when the product is added. It does not change the account's contact details.
+  - **Photos:** the original scan photos stay associated automatically (the request links to the scan). Up to 3 optional additional product photos (JPEG/PNG/WebP, 10 MB each) can be supplied. They are re-encoded server-side and stored privately in the `request-images` bucket, with one row each in `product_verification_request_images`. RLS lets only the requester and staff read them; users can't write the rows directly. Photos with no matching row are removed by `storage:purge`.
+  - **Scope:** this applies only to Product Not Found notification requests (`POST /api/scans/:id/request`). It does not redefine product reports, the verification engine, or any review / manual-review workflow. Those keep their existing rules, and how reviewers use these extras is decided when that workflow is built.
+- **Retry:** a poor photo is a fixable issue. The checklist comes from one shared function, `retryChecklist` (what failed → what's still needed → keep labels visible). Mobile shows the bottom sheet after 2 unusable captures in a row; the first one keeps the inline pill. Desktop shows the retry card in place of the retake row. A scan that fails to start or to finish shows a retry page and starts a fresh scan.
+- **"Spot the original"** promo on the thank-you state: "Play now" is inert until the game page exists, like the nav's "Play game".
+
+## Spot the Original game (2026-11-22, attached designs)
+- `/game` is open to everyone and runs entirely in the browser: no auth, database, AI calls or server persistence. It is isolated from the verification engine.
+- Its "Original" / "Fake" wording applies only inside the game, because every round uses labelled fixtures (`src/lib/game/rounds.ts`). The real scan flow keeps its PRD verdicts.
+- Rounds:
+  - 5 deterministic rounds: brand spelling, back label, packaging design, product variant, barcode consistency.
+  - The original appears left, right, right, left, right; desktop and mobile use the same order.
+  - Images are copied from `tests/ai-eval/fixtures` into `public/game` under neutral names, so the URL doesn't reveal the answer.
+- The barcode round teaches the locked rule: "A barcode identifies the claimed product. A barcode alone does not prove authenticity."
+- Points:
+  - A correct answer on a round's first attempt earns +10; a wrong answer earns 0.
+  - "Try again" resets the round without a reload, and a correct retry earns no points.
+  - Points start at a demo value of 12 and last only for the browser tab.
+- Rank (#34 of 5,812 players), the 6-day streak and "Top spotters" are static demo values, not live players. The leaderboard says so.
+- The streak celebration appears once per session, about a second after the completion screen. It never interrupts a round's result. There is no date tracking.
+- Background music:
+  - an original loop made for the project (`public/game/audio/spot-the-original-loop.mp3`, 16 s, 96 kbps, mid register, normalised to −14 LUFS), generated by `scripts/make-game-music.py` and released by the project as CC0, so no third-party licence applies;
+  - the preference starts ON. `play()` is called on the first interaction (a product tap or the music button), as browser autoplay rules require, at volume 0.25;
+  - the button pauses and resumes from the same position. Its label is "Mute game music" / "Play game music";
+  - one persistent `<audio>` element, no native controls, so it never restarts or overlaps between rounds;
+  - unmount only pauses it, because stripping `src` broke playback under React Strict Mode in `next dev`;
+  - playback failures are logged with `console.warn` in development;
+  - a player who mutes it is never auto-resumed.
+- The persistent navigation (desktop links and mobile menu) no longer shows **Sign out** (2026-11-22). The sign-out API and `SignOutButton` stay for future account flows.
+- `next.config.ts` sets `devIndicators: false`, which hides the black circular "N" Next.js dev indicator. It never appears in production.
+- "Play game" in the nav, mobile menu and footer, and "Play now" on the Product not found thank-you card, link to `/game`. Contact stays inert.
+
+## Demo mode for staging (2026-11-22)
+- `DEMO_MODE=true` is the **only** variable a staging/demo deployment such as Vercel needs. It is explicit (only the exact value `true`) and never a fallback. Without it, every real backend rule and the strict `serverEnv()` validation apply unchanged.
+- Architecture:
+  - `isDemoMode()` (`src/lib/server/demo.ts`) reads `process.env.DEMO_MODE` without calling `serverEnv()`;
+  - each affected route branches first, before rate limiting, `auth()`, `accessFor()`, DB, storage or AI;
+  - the handlers live in `src/lib/server/demo-routes.ts`; scan state is metadata in one cookie (`src/lib/scan/demo.ts`).
+- Covered routes and pages:
+  - `GET /api/auth/session` returns `{ authenticated: false, demo: true }`;
+  - `POST /api/scans`;
+  - image upload, remove, retake and replace;
+  - analyze (same evidence gate) and status;
+  - `/result/[id]` renders the demo result with no auth gate or OTP;
+  - `/history` shows the signed-out state;
+  - `/report/[id]`, the report and request APIs, result JSON and image reads are unavailable.
+- Guidance is deterministic: photos are credited front → back label → barcode, and the real `scanProgress()` / `viewOf()` produce the progress. It demonstrates the adaptive scanner; it does not analyse the photo.
+- The demo result is "Demo verification result", **Unable to Verify**, **Low** confidence. It never calls a product genuine, original, fake or counterfeit, shows no percentage, states the barcode rule ("A barcode identifies the claimed product; a barcode alone does not prove authenticity.") and says to connect the production verification backend for evidence-based results.
+- No persistence: nothing reaches My scans, reports or product requests, and images are never stored (security-privacy.md).
+- The real production backend still needs its proper providers later (integration-runbook.md).
+- The landing hero CTA now reads **Verify product →** (arrow only; the upload icon is removed) and still goes to `/scan`.

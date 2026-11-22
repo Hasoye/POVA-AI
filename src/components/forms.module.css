@@ -1,27 +1,68 @@
-/* Form card — Figma 178:780 "Notify us about this product" (inputs, upload tile, submit). */
-.card { background: var(--surface-2); border-radius: var(--radius-lg); padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
-.cardTitle { font-family: var(--serif); font-weight: 400; font-size: 20px; letter-spacing: -0.4px; text-align: center; }
-.cardSub { color: var(--muted); font-size: 13px; line-height: 1.6; text-align: center; }
+/* "Product not found" — Notify us card, file rows, thank-you and "Spot the original" promo (attached designs). */
+.card { width: 100%; background: var(--surface-2); border-radius: var(--radius-lg); padding: 32px; display: flex; flex-direction: column; gap: 20px; }
+.cardHead { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.cardTitle { font-family: var(--serif); font-weight: 400; font-size: 24px; letter-spacing: -0.48px; line-height: 1.25; }
+.cardSub { color: var(--muted); font-size: 14px; line-height: 1.55; text-wrap: pretty; }
 .field { display: flex; flex-direction: column; gap: 8px; }
-.label { font-size: 14px; color: #000; letter-spacing: -0.28px; }
-.optional { color: var(--muted-2); font-size: 12px; }
-.input, .textarea {
-  width: 100%; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--border); background: #fff;
-  font-size: 14px; color: #000; font-family: var(--sans);
+.label { font-size: 14px; color: #000; letter-spacing: -0.28px; font-weight: 500; }
+.optional { color: var(--muted-2); font-size: 12px; font-weight: 400; }
+.input {
+  width: 100%; padding: 14px 20px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: #fff;
+  font-size: 15px; color: #000; font-family: var(--sans);
 }
-.textarea { min-height: 96px; resize: vertical; }
-.input::placeholder, .textarea::placeholder { color: var(--placeholder); }
+.input::placeholder { color: var(--placeholder); }
+.input:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; border-color: transparent; }
+.input[aria-invalid="true"] { border-color: var(--red); }
 .upload {
-  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; border-radius: var(--radius-md);
-  background: var(--purple-50); color: var(--purple); font-family: var(--serif); font-size: 14px; border: 0; cursor: pointer;
+  width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px; border-radius: var(--radius-pill);
+  background: var(--purple-50); color: var(--purple); font-size: 15px; font-weight: 500; border: 1px dashed #d8c4fb; cursor: pointer;
 }
-.fileList { font-size: 12px; color: var(--muted); }
-.hint { color: var(--muted-2); font-size: 11px; line-height: 1.5; }
+.upload:hover { background: #ebdfff; }
+.upload:focus-visible, .fileRemove:focus-visible, .submit:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.fileList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fileRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 20px; border-radius: var(--radius-pill); background: #fff; border: 1px solid var(--border); }
+.fileName { font-size: 14px; color: #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fileRemove { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 0; background: #fdeeee; cursor: pointer; }
+.hint { color: var(--muted-2); font-size: 12px; line-height: 1.5; }
 .submit {
-  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 24px; border: 0;
-  border-radius: var(--radius-pill); background: var(--purple); color: #fff; font-weight: 500; font-size: 15px;
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 15px 24px; border: 0;
+  border-radius: var(--radius-pill); background: var(--purple); color: #fff; font-weight: 500; font-size: 16px; letter-spacing: -0.32px; text-decoration: none;
 }
 .submit:disabled { opacity: 0.6; }
 .submit img { width: 20px; height: 20px; }
-.error { color: var(--red); font-size: 13px; }
-.done { background: var(--surface-2); border-radius: var(--radius-lg); padding: 24px 20px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.error { color: var(--red); font-size: 13px; line-height: 1.4; }
+
+/* Thank you */
+.doneWrap { width: 100%; display: flex; flex-direction: column; gap: 24px; }
+.done { background: var(--surface-2); border-radius: var(--radius-lg); padding: 40px 32px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.doneTitle { font-family: var(--serif); font-weight: 500; font-size: 32px; letter-spacing: -0.64px; line-height: 1.2; outline: none; }
+.doneSub { color: var(--muted); font-size: 15px; line-height: 1.55; max-width: 440px; margin-bottom: 8px; }
+.done .submit { width: auto; padding: 15px 32px; }
+
+/* Spot the original promo */
+.promo {
+  display: flex; align-items: center; gap: 20px; padding: 24px; border-radius: var(--radius-lg); color: #fff;
+  background: linear-gradient(120deg, #4c1d95 0%, #6d28d9 55%, #9b5cf6 100%);
+}
+.promoIcon { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: rgba(255,255,255,0.16); }
+.promoText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.promoTitle { font-family: var(--serif); font-weight: 500; font-size: 22px; letter-spacing: -0.44px; }
+.promoSub { font-size: 14px; line-height: 1.5; color: rgba(255,255,255,0.86); }
+.promoCta {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 12px 22px; border-radius: var(--radius-pill);
+  background: #fff; color: var(--purple); font-weight: 500; font-size: 15px; text-decoration: none;
+}
+.promoCta:hover { background: var(--purple-50); }
+.promoCta:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+@media (max-width: 767px) {
+  .card { padding: 24px 16px; gap: 18px; }
+  .cardTitle { font-size: 20px; }
+  .cardSub { font-size: 13px; }
+  .done { padding: 28px 20px; }
+  .doneTitle { font-size: 24px; }
+  .doneSub { font-size: 14px; }
+  .done .submit { width: 100%; }
+  .promo { flex-direction: column; align-items: flex-start; gap: 14px; padding: 20px; }
+  .promoCta { align-self: stretch; justify-content: center; }
+}

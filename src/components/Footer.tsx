@@ -1,9 +1,10 @@
+import Link from "next/link";
 import styles from "./Footer.module.css";
 
 const QUICK = ["Play game", "Contact", "Terms", "Privacy policy"];
 const SOCIAL = ["Twitter", "Linkedin", "Tiktok", "Facebook"];
 
-/** Figma 20:2421. Link targets are not part of this flow yet, so items render as text. */
+/** Figma 20:2421. Only Play game has a destination so far; the other items render as text until their pages exist. */
 export function Footer() {
   return (
     <footer className={styles.footer}>
@@ -11,7 +12,9 @@ export function Footer() {
         <div className={styles.logo} aria-hidden />
         <div className={styles.col}>
           <p className={styles.title}>Quick links</p>
-          {QUICK.map((l) => <span key={l} className={styles.item}>{l}</span>)}
+          {QUICK.map((l) => l === "Play game"
+            ? <Link key={l} href="/game" className={styles.item} data-testid="footer-game">{l}</Link>
+            : <span key={l} className={styles.item}>{l}</span>)}
         </div>
         <div className={styles.col}>
           <p className={styles.title}>Socials</p>

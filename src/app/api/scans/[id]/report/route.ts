@@ -1,3 +1,5 @@
+import { isDemoMode } from "@/lib/server/demo";
+import { demoUnavailable } from "@/lib/server/demo-routes";
 import { auth } from "@/lib/server/auth";
 import { assertSameOrigin, fail, json, limit, UUID_RE } from "@/lib/server/http";
 import { MAX_UPLOAD_BYTES } from "@/lib/security/upload";
@@ -5,6 +7,7 @@ import { ReportInput, submitReport } from "@/lib/server/user-actions";
 
 /** PRD §38: report a concerning product. Enters as unverified intelligence. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (isDemoMode()) return demoUnavailable(); // demo scans have no stored result and nothing is persisted
   const { id } = await params;
   if (!UUID_RE.test(id)) return fail(404, "not_found");
   if (!(await assertSameOrigin())) return fail(403, "bad_origin");

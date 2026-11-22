@@ -66,3 +66,30 @@ Reference: the product owner's "mobile scanning flow" board (Figma 158:1841 fami
 - The one primary instruction is a compact glass pill inside the camera, directly above Tap to scan (same `.glass` treatment as the gallery and flash controls; quality feedback and "All required details captured ✓" use the same pill), derived from shared server progress (`NextView.short`, "Now …" / "Almost done — …"), wrapping to two lines rather than truncating. Checkpoints use the plain desktop look (check / grey ring + text), the current one only gets a purple ring. There is no Verify now on the mobile scanner: once the shared eligibility over server progress is "complete", "All required details captured" shows briefly and verification starts automatically (once; the server gate re-checks). The mobile menu reuses the desktop link tokens (one group), separates Sign out, marks the active route with a purple dot, and uses the desktop CTA (`--purple` on `--purple-50`). Poor photos show "Too blurry · Hold your phone steady…" and the retake replaces the poor photo.
 - Photos are managed from a small "Your photos" button (bottom-right, last photo + count) that opens a compact list with Retake / Remove, instead of a single trash icon.
 - Loader: the shared live-stage checklist; the reference's "23%" bar is not used.
+
+## Product not found + retry (2026-11-22, attached designs)
+- Product not found form (mobile + desktop):
+  - centred column of about 600px on desktop;
+  - serif card title, pill inputs, lavender "Click to upload" with file rows (name and red trash icon) above it;
+  - email helper text; purple Submit with an arrow.
+  - Addition: a one-line "This does not mean it is fake" note (PRD wording requirement). Nothing else is added below the card.
+- Thank you: serif title, copy, and a "Verify another product" CTA; a purple-gradient "Spot the original" card with a target icon and a white "Play now →" button.
+- Retry: a bottom sheet with a handle, serif title, bullets and a lavender CTA. The mobile CTA is labelled "Retry scan" (live camera); desktop and the gallery use "Retry image". An optional "Upload from gallery instead" link was added.
+
+## Spot the Original (2026-11-22, attached desktop + mobile designs)
+- Desktop:
+  - centred 800px column; stats row (points | rank + Leaderboard › | streak) above the serif heading;
+  - two cards side by side with a top-right square check; full-width "Am I right? →";
+  - correct: product card on the left, "+10 points earned!" and metrics on the right, then Next round;
+  - incorrect: Fake (red) / Original (purple) labels, a grey Key differences card, then Try again (pale) and Next round (purple);
+  - leaderboard as a right-hand panel; streak as a centred card with pale decorative circles.
+- Mobile: products stacked with 20px gutters; full-width buttons with Next round above Try again; leaderboard and streak as bottom sheets with a handle; the stats row scrolls sideways when it doesn't fit, as cropped in the design.
+- Known differences:
+  - Product photos are the repository fixtures (photos of printed labels on a table), not the Hollandia renders in the mockup.
+  - The music button shows the muted icon until the first interaction, because browsers block autoplay. After that it shows the playing icon.
+  - The mobile sheets show no visible close button, matching the design; tapping outside or pressing Escape closes them, and the close button appears on keyboard focus.
+- Refinements (2026-11-22):
+  - Desktop: the first round (nav, stats, heading, both cards and "Am I right?") fits one viewport down to 1280×720. Card height follows the viewport and keeps the design ratio.
+  - Mobile: "Am I right?" floats at the bottom, inside the gutters and above the safe area.
+  - Dialogs fade and slide in, and reverse on close. Their header stays fixed while the body scrolls.
+  - The nav is now a near-solid surface (alpha 0.97, was 0.6).

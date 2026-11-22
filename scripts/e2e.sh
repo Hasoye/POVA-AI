@@ -13,4 +13,4 @@ setsid npx next start -p 3100 > /tmp/pova-e2e-server.log 2>&1 &
 SERVER=$!
 trap 'kill -- -$SERVER 2>/dev/null || true; fuser -k 3100/tcp >/dev/null 2>&1 || true' EXIT
 for i in $(seq 1 40); do curl -sf http://localhost:3100/ >/dev/null && break; sleep 0.5; done
-E2E_BASE_URL=http://localhost:3100 npx playwright test "$@"
+E2E_BASE_URL=http://localhost:3100 npx playwright test --project desktop --project mobile "$@"

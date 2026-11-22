@@ -86,28 +86,54 @@ export async function submitReport(userId: string, scanId: string, input: z.infe
 }
 
 // ---------------------------------------------------------------- PRD §39 request product verification
+export const MAX_REQUEST_IMAGES = 3;
 export const RequestInput = z.object({
   productName: z.string().trim().min(2).max(160),
   manufacturerName: z.string().trim().max(160).optional(),
-  description: z.string().trim().max(1000).optional()
+  description: z.string().trim().max(1000).optional(),
+  /** Where to notify the person once the product is added (prefilled from an email-verified account). */
+  notifyEmail: z.string().trim().toLowerCase().max(254).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/).optional()
 });
-export type RequestResult = { ok: true } | { ok: false; reason: "not_found" | "already_requested" };
+export type RequestResult = { ok: true } | { ok: false; reason: "not_found" | "already_requested" | "invalid_image" | "invalid_input" };
 
-export async function requestVerification(userId: string, scanId: string, input: z.infer<typeof RequestInput>): Promise<RequestResult> {
+/**
+ * PRD §39 request. The scan's own photos stay linked via scan_id (never re-uploaded); `images` are OPTIONAL
+ * extra photos only (max 3), validated and re-encoded like every other upload, stored privately.
+ */
+export async function requestVerification(userId: string, scanId: string, input: z.infer<typeof RequestInput>, images: Uint8Array[] = []): Promise<RequestResult> {
+  if (images.length > MAX_REQUEST_IMAGES) return { ok: false, reason: "invalid_input" };
+  for (const img of images) if (!validateImageUpload(img).ok) return { ok: false, reason: "invalid_image" };
+  let requestId: string;
   try {
-    await asUser(userId, async (tx) => {
+    requestId = await asUser(userId, async (tx) => {
       const [owned] = await tx<{ id: string; variant_id: string | null }[]>`select id, variant_id from public.scans where id = ${scanId} and user_id = ${userId}`;
       if (!owned) throw new Error("not_found");
-      await tx`insert into public.product_verification_requests (user_id, scan_id, variant_id, product_name, manufacturer_name, description)
-               values (${userId}, ${scanId}, ${owned.variant_id}, ${input.productName}, ${input.manufacturerName || null}, ${input.description || null})`;
+      const [r] = await tx<{ id: string }[]>`
+        insert into public.product_verification_requests (user_id, scan_id, variant_id, product_name, manufacturer_name, description, notify_email)
+        values (${userId}, ${scanId}, ${owned.variant_id}, ${input.productName}, ${input.manufacturerName || null}, ${input.description || null}, ${input.notifyEmail || null})
+        returning id`;
+      if (!r) throw new Error("insert_failed");
+      return r.id;
     });
-    return { ok: true };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";
     if (msg === "not_found") return { ok: false, reason: "not_found" };
     if (msg.includes("pvr_one_per_scan")) return { ok: false, reason: "already_requested" };
     throw e;
   }
+  const stored: string[] = [];
+  for (const img of images) {
+    const processed = await processImage(img);
+    const p = `${requestId}/${randomUUID()}.jpg`;
+    await storage().put("request-images", p, processed.bytes, "image/jpeg");
+    stored.push(p);
+  }
+  if (stored.length) {
+    await asService(async (tx) => {
+      for (const p of stored) await tx`insert into public.product_verification_request_images (request_id, storage_path, mime_type) values (${requestId}, ${p}, 'image/jpeg')`;
+    });
+  }
+  return { ok: true };
 }
 
 export async function scanFlags(userId: string, scanId: string): Promise<{ reported: boolean; requested: boolean }> {

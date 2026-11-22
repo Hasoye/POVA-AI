@@ -23,7 +23,8 @@
     "test:storage": "bash scripts/test-storage-purge.sh",
     "eval:ai": "node scripts/eval-ai.ts",
     "test:gemini-mock": "node scripts/test-gemini-mock.ts",
-    "test:eval-internal": "node scripts/test-eval-internal.ts"
+    "test:eval-internal": "node scripts/test-eval-internal.ts",
+    "test:e2e:demo": "bash scripts/e2e-demo.sh"
   },
   "dependencies": {
     "@fontsource/ibm-plex-serif": "^5.3.0",

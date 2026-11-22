@@ -7,7 +7,8 @@ const TABLE: Record<Bucket, string> = {
   "scan-images": "scan_images",
   "reference-assets": "reference_assets",
   "counterfeit-assets": "counterfeit_pattern_assets",
-  "report-images": "user_report_images"
+  "report-images": "user_report_images",
+  "request-images": "product_verification_request_images"
 };
 
 /** Staff-only private image access. The path must exist in the bucket's table, read under the staff user's RLS. */

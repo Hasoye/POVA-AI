@@ -54,6 +54,29 @@ export const QUALITY_FEEDBACK: Record<QualityIssue, { title: string; body: strin
   text_hidden: { title: "Label not readable", body: "Turn the label towards the camera." }
 };
 
+/** Checklist wording for the retry state ("Please check the following before trying again"). */
+export const RETRY_TIPS: Record<QualityIssue, string> = {
+  blur: "Hold your phone steady — avoid blurry or shaky photos",
+  motion_blur: "Hold your phone steady — avoid blurry or shaky photos",
+  poor_lighting: "Use clear, well-lit photos",
+  glare: "Tilt the product away from lights to avoid glare",
+  too_far: "Move closer so the product fills the frame",
+  out_of_frame: "Keep the whole product inside the frame",
+  text_hidden: "Make sure all text and labels are visible"
+};
+const LABELS_VISIBLE = "Make sure all text and labels are visible";
+
+/**
+ * Dynamic retry checklist: what actually went wrong (server-reported quality issues) first, then what is still
+ * needed (the shared next step), then a general legibility reminder. Deduplicated, at most four lines.
+ */
+export function retryChecklist(issues: readonly string[], next: Pick<NextView, "short"> | null): string[] {
+  const tips = issues.map((i) => RETRY_TIPS[i as QualityIssue]).filter((t): t is string => !!t);
+  if (next?.short) tips.push(next.short);
+  tips.push(LABELS_VISIBLE);
+  return [...new Set(tips)].slice(0, 4);
+}
+
 export const QUALITY_GUIDANCE: Record<QualityIssue, string> = {
   blur: "Hold steady.",
   motion_blur: "Hold steady.",

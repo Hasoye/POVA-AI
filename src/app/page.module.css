@@ -58,7 +58,7 @@
   .badge img { width: 16px; height: 11px; }
   .headline { font-size: 36px; letter-spacing: -1.08px; }
   .primary { font-size: 14px; padding: 12px 24px; }
-  .primary img { width: 24px; height: 24px; }
+  .primary img { width: 20px; height: 20px; }
   .how, .numbers { padding: 48px 16px; gap: 40px; }
   .h2 { font-size: 32px; letter-spacing: -0.64px; }
   .steps { flex-direction: column; }

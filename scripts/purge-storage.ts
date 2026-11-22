@@ -38,6 +38,7 @@ if (!dry) {
 const referenced: Record<string, Set<string>> = {
   "scan-images": new Set((await sql<{ p: string }[]>`select storage_path as p from public.scan_images where purged_at is null`).map((r) => r.p)),
   "report-images": new Set((await sql<{ p: string }[]>`select storage_path as p from public.user_report_images`).map((r) => r.p)),
+  "request-images": new Set((await sql<{ p: string }[]>`select storage_path as p from public.product_verification_request_images`).map((r) => r.p)),
   "reference-assets": new Set((await sql<{ p: string }[]>`select storage_path as p from public.reference_assets`).map((r) => r.p)),
   "counterfeit-assets": new Set((await sql<{ p: string }[]>`select storage_path as p from public.counterfeit_pattern_assets`).map((r) => r.p))
 };

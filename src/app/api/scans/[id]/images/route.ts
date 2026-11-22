@@ -1,3 +1,5 @@
+import { isDemoMode } from "@/lib/server/demo";
+import { demoAddImage } from "@/lib/server/demo-routes";
 import { accessFor, assertSameOrigin, fail, json, limit, scanErrorResponse, UUID_RE } from "@/lib/server/http";
 import { MAX_UPLOAD_BYTES } from "@/lib/security/upload";
 import { addImage } from "@/lib/server/scans";
@@ -7,6 +9,7 @@ const HINTS = new Set(["show_front", "show_back_label", "show_barcode", "show_ma
 /** Add one captured frame or photo. Returns adaptive evidence progress (PRD §7–§9). */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (isDemoMode()) return demoAddImage(req, id); // validate + discard bytes; metadata only
   if (!UUID_RE.test(id)) return fail(404, "not_found");
   if (!(await assertSameOrigin())) return fail(403, "bad_origin");
   if (!(await limit("scan_upload", 60, 600))) return fail(429, "rate_limited");

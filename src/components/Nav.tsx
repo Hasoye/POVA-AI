@@ -3,7 +3,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { MenuIcon, CrossIcon } from "./Icons";
-import { SignOutButton } from "./SignOutButton";
 import styles from "./Nav.module.css";
 
 /** Figma 50:81 (desktop) / 158:781 header + 159:1962 menu (mobile). */
@@ -12,6 +11,7 @@ export function Nav() {
   const [signedIn, setSignedIn] = useState(false);
   const pathname = usePathname();
   const historyActive = pathname === "/history";
+  const gameActive = pathname === "/game";
   useEffect(() => {
     fetch("/api/auth/session").then((r) => r.json()).then((s: { authenticated?: boolean }) => setSignedIn(!!s.authenticated)).catch(() => undefined);
   }, []);
@@ -19,11 +19,10 @@ export function Nav() {
     <header className={styles.nav}>
       <Link href="/" aria-label="P.O.V.A home" className={styles.logo} />
       <nav className={styles.links} aria-label="Main">
-        {/* Play game and Contact are later flows; links are inert until those pages exist. */}
-        <span aria-disabled="true">Play game</span>
+        {/* Contact is a later flow; it stays inert until its page exists. */}
+        <Link href="/game" aria-current={gameActive ? "page" : undefined} data-testid="nav-game">Play game</Link>
         <span aria-disabled="true">Contact</span>
         {signedIn && <Link href="/history" data-testid="nav-history">My scans</Link>}
-        {signedIn && <SignOutButton className={styles.linkButton} />}
       </nav>
       <Link href="/scan" className={styles.cta}>
         Try it for free
@@ -36,7 +35,9 @@ export function Nav() {
         <div className={styles.menu} id="mobile-menu" data-testid="mobile-menu">
           {/* One navigation group: same type, colour, spacing and tap target as the desktop links. */}
           <nav className={styles.menuGroup} aria-label="Main">
-            <span className={styles.menuLink} aria-disabled="true" data-testid="menu-link">Play game</span>
+            <Link href="/game" className={styles.menuLink} aria-current={gameActive ? "page" : undefined} onClick={() => setOpen(false)} data-testid="menu-link">
+              Play game
+            </Link>
             <span className={styles.menuLink} aria-disabled="true" data-testid="menu-link">Contact</span>
             {signedIn && (
               <Link href="/history" className={styles.menuLink} aria-current={historyActive ? "page" : undefined} onClick={() => setOpen(false)} data-testid="menu-link">
@@ -44,11 +45,6 @@ export function Nav() {
               </Link>
             )}
           </nav>
-          {signedIn && (
-            <div className={styles.menuAccount}>
-              <SignOutButton className={`${styles.menuLink} ${styles.menuAccountLink}`} onDone={() => setOpen(false)} />
-            </div>
-          )}
           {/* Same CTA as desktop (.cta), adapted to full width. */}
           <Link href="/scan" className={`${styles.cta} ${styles.menuCta}`} onClick={() => setOpen(false)} data-testid="menu-cta">
             Try it for free

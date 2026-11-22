@@ -11,7 +11,10 @@ import { UUID_RE } from "@/lib/server/http";
 import { getResult, type ResultDto } from "@/lib/server/scans";
 import { BARCODE_NOT_AVAILABLE, BARCODE_NOT_AVAILABLE_DETAIL } from "@/lib/verification/engine";
 import { scanFlags } from "@/lib/server/user-actions";
+import { getAccountEmail } from "@/lib/server/profile";
 import { RequestVerificationForm } from "@/components/RequestVerificationForm";
+import { isDemoMode } from "@/lib/server/demo";
+import { DemoResult } from "./DemoResult";
 import { ResultGallery } from "./ResultGallery";
 import styles from "./result.module.css";
 
@@ -45,6 +48,8 @@ const VERDICT_ICON = { good: CheckIcon, bad: CrossIcon, review: AlertIcon, neutr
 export default async function ResultPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!UUID_RE.test(id)) notFound();
+  // Demo mode: anonymous, non-persistent demo result — before auth(), getResult(), scanFlags() or any DB access.
+  if (isDemoMode()) return <DemoResult />;
   const userId = await auth().currentUserId();
   if (!userId) {
     return (
@@ -63,6 +68,28 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   if (!r) notFound();
   const flags = await scanFlags(userId, id);
   const needsReference = r.nextAction === "request_product_verification";
+
+  if (needsReference) {
+    // Product not in our trusted references yet: a dedicated "Product not found" page (not a verdict screen).
+    const defaultEmail = (await getAccountEmail(userId)) ?? "";
+    return (
+      <>
+        <Nav />
+        <main className={`${styles.page} ${styles.notFoundPage}`} data-testid="result-page" data-verdict={r.verdict} data-view="product-not-found">
+          <div className={styles.notFound}>
+            <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} header={
+              <header className={styles.head}>
+                <h1 className={styles.title}>Product not found</h1>
+                <p className={styles.sub}>We don&apos;t have this product in our verified database yet but you can notify us by filling the form below.</p>
+                <p className={styles.notFake} data-testid="not-fake-note"><InfoIcon size={16} color="#6e6a6a" />This does not mean it is fake — we just can&apos;t assess it yet.</p>
+              </header>
+            } />
+          </div>
+        </main>
+        <Footer />
+      </>
+    );
+  }
 
   const v = VERDICT[r.verdict];
   const Icon = VERDICT_ICON[v.tone];
@@ -85,10 +112,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
       <Nav />
       <main className={styles.page} data-testid="result-page" data-verdict={r.verdict}>
         <header className={styles.head}>
-          <h1 className={styles.title}>{needsReference ? "Product not found" : "AI verification result"}</h1>
-          <p className={styles.sub}>{needsReference
-            ? "We don't have trusted references for this product yet, so we can't assess it. This does not mean it is fake."
-            : "Your scan was compared against trusted references for this product, its approved packaging versions and known risk patterns."}</p>
+          <h1 className={styles.title}>AI verification result</h1>
+          <p className={styles.sub}>Your scan was compared against trusted references for this product, its approved packaging versions and known risk patterns.</p>
         </header>
 
         <div className={styles.layout}>
@@ -178,8 +203,6 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                 <span>{MEANS[r.verdict]}</span>
               </p>
             </section>
-
-            {needsReference && <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} />}
 
             <div className={styles.actions}>
               <Link className={styles.ghost} href={`/report/${r.scanId}`} data-testid="report-link">

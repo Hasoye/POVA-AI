@@ -3,18 +3,18 @@
   position: sticky; top: 0; z-index: 30;
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px var(--page-x);
-  background: linear-gradient(90deg, rgba(251,251,253,0.6), rgba(250,250,250,0.6));
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  /* Near-solid surface: content scrolling underneath must not show through (was 0.6 "glass"). */
+  background: linear-gradient(90deg, rgba(251,251,253,0.97), rgba(250,250,250,0.97));
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
 .logo { width: 42px; height: 42px; border-radius: 70px; background: var(--purple); flex-shrink: 0; }
+.links a[aria-current="page"] { color: var(--purple); }
 .links { display: flex; gap: 32px; align-items: center; font-weight: 500; font-size: 16px; letter-spacing: -0.48px; color: var(--muted); }
 .cta {
   display: inline-flex; align-items: center; gap: 8px; padding: 16px 32px; border-radius: var(--radius-pill);
   background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 18px; letter-spacing: -0.54px;
 }
-.linkButton { background: none; border: 0; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
-.linkButton:hover { color: #3d3a3a; }
 @media (max-width: 960px) { .links { gap: 20px; font-size: 15px; } .cta { padding: 14px 22px; font-size: 16px; } }
 .menuButton { display: none; background: none; border: 0; padding: 6px; }
 .menu { display: none; }
@@ -40,9 +40,6 @@
   .menuLink[aria-current="page"]::before {
     content: ""; width: 6px; height: 6px; border-radius: 6px; background: var(--purple); margin-right: 10px; flex-shrink: 0;
   }
-  /* Account action: separated from navigation, same type, understated */
-  .menuAccount { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-2); }
-  .menuAccountLink { cursor: pointer; }
   /* The desktop CTA (.cta) at full width: same purple-50 background, purple text and arrow, weight and radius */
   .menuCta { display: flex; justify-content: center; width: 100%; margin-top: 16px; padding: 14px 24px; }
   .menuCta img { width: 28px; height: 28px; }

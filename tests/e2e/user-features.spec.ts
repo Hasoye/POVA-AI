@@ -56,8 +56,10 @@ test("history, report, sign out and returning-user login keep the same account (
 
   // Sign out → history is gated; sign back in with the same email and a different username → same account kept.
   await page.goto("/history");
-  await page.locator("header").getByTestId("sign-out").click(); // site navigation
-  await page.waitForURL("/");
+  await expect(page.locator("header").getByTestId("sign-out")).toHaveCount(0); // not in the persistent navigation
+  await expect(page.locator("header").getByText("Sign out")).toHaveCount(0);
+  expect((await page.request.post("/api/auth/signout", { headers: { origin: new URL(page.url()).origin } })).ok()).toBe(true);
+  await page.goto("/");
   await page.goto("/history");
   await expect(page.getByText("Verify with a product scan")).toBeVisible();
   await page.goto("/scan");
@@ -74,16 +76,95 @@ test("history, report, sign out and returning-user login keep the same account (
   await expect(page.getByTestId("history-item")).toHaveCount(3);
 });
 
-test("unsupported product → Unable to Verify → request product verification (PRD §39)", async ({ page }) => {
-  await desktopScan(page, UNKNOWN, { email: `req.${uniq()}@example.com`, username: `req_${uniq()}` });
+test("unsupported product → Product not found → notify us (validation, prefill, extra photo, thank you, promo)", async ({ page }) => {
+  const email = `req.${uniq()}@example.com`;
+  await desktopScan(page, UNKNOWN, { email, username: `req_${uniq()}` });
   await expect(page.getByTestId("result-page")).toHaveAttribute("data-verdict", "unable_to_verify");
+  await expect(page.getByTestId("result-page")).toHaveAttribute("data-view", "product-not-found");
   await expect(page.getByRole("heading", { name: "Product not found" })).toBeVisible();
+  await expect(page.getByText("We don't have this product in our verified database yet but you can notify us by filling the form below.")).toBeVisible();
   await expect(page.getByText(/does not mean it is fake/).first()).toBeVisible();
-  await page.getByTestId("request-product").fill("Mystery Cream 50 ml");
+  await expect(page.getByTestId("result-hero")).toHaveCount(0); // a dedicated page, not a verdict screen
+  // Focused on the supplied design: no Report link or verification ID added under the form.
+  await expect(page.getByTestId("report-link")).toHaveCount(0);
+  await expect(page.getByText(/Verification Id/i)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Notify us about this product" })).toBeVisible();
+  await expect(page.getByText("We'll use your email to notify you when this product becomes available for verification.")).toBeVisible();
+
+  // Email-verified user: their email is prefilled (and editable).
+  await expect(page.getByTestId("request-email")).toHaveValue(email);
+
+  // Validation: nothing is sent until the form is valid.
+  let posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /\/request$/.test(r.url())) posts++; });
   await page.getByTestId("request-submit").click();
-  await expect(page.getByTestId("request-done")).toContainText("Thank you");
+  await expect(page.getByTestId("request-product-error")).toBeVisible();
+  await expect(page.getByTestId("request-product")).toBeFocused();
+  await page.getByTestId("request-product").fill("Mystery Cream 50 ml");
+  await page.getByTestId("request-email").fill("not-an-email");
+  await page.getByTestId("request-submit").click();
+  await expect(page.getByTestId("request-email-error")).toHaveText("Enter a valid email address.");
+  await page.getByTestId("request-email").fill("");
+  await page.getByTestId("request-submit").click();
+  await expect(page.getByTestId("request-email-error")).toContainText("so we can notify you");
+  expect(posts).toBe(0);
+  await page.getByTestId("request-email").fill(email);
+  await page.getByTestId("request-manufacturer").fill("Mystery Labs");
+
+  // Optional extra photos: file rows with a remove button; wrong types are refused on the device.
+  await page.getByTestId("request-file-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await expect(page.getByTestId("request-images-error")).toContainText("JPG, PNG or WebP");
+  await page.getByTestId("request-file-input").setInputFiles(UNKNOWN);
+  await expect(page.getByTestId("request-files")).toContainText("unknown-product.jpg");
+  await page.getByTestId("request-file-remove").click();
+  await expect(page.getByTestId("request-files")).toHaveCount(0);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("request-upload").click();
+  await (await chooser).setFiles(UNKNOWN);
+  await expect(page.getByTestId("request-files").locator("li")).toHaveCount(1);
+  await page.screenshot({ path: "test-results/screens/desktop-product-not-found-form.png", fullPage: true });
+
+  const sent = page.waitForResponse((r) => r.request().method() === "POST" && /\/request$/.test(r.url()));
+  await page.getByTestId("request-submit").click();
+  const res = await sent;
+  expect(res.status()).toBe(201);
+  expect(res.request().headers()["content-type"]).toMatch(/multipart\/form-data/);
+
+  // Thank-you state replaces the form (and the page heading) + Spot the original promo.
+  await expect(page.getByTestId("request-done")).toContainText("Thank you for your submission.");
+  await expect(page.getByText(/notified via email once it's added to our database/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Product not found" })).toHaveCount(0);
+  await expect(page.getByTestId("game-promo")).toContainText("Spot the original");
+  await expect(page.getByTestId("game-promo")).toContainText("Think you can tell the real from the fake? Prove it and earn points.");
+  await expect(page.getByTestId("game-promo-cta")).toHaveAttribute("href", "/game");
+  await expect(page.getByTestId("request-verify-another")).toHaveAttribute("href", "/scan");
+  await page.screenshot({ path: "test-results/screens/desktop-product-not-found-done.png", fullPage: true });
   await page.reload();
   await expect(page.getByTestId("request-done")).toBeVisible(); // remembered
+
+  // Mobile layout of the same page: single column, no sideways scroll.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.getByTestId("game-promo")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "test-results/screens/mobile-product-not-found-done.png", fullPage: true });
+});
+
+test("product not found: mobile form layout, and the server rejects bad input", async ({ page, baseURL }) => {
+  const url = await desktopScan(page, UNKNOWN, { email: `reqm.${uniq()}@example.com`, username: `reqm_${uniq()}` });
+  const scanId = url.split("/result/")[1];
+  const origin = baseURL ?? "";
+  expect((await page.request.post(`/api/scans/${scanId}/request`, { headers: { origin }, multipart: { productName: "Milo", notifyEmail: "nope" } })).status()).toBe(400);
+  expect((await page.request.post(`/api/scans/${scanId}/request`, { headers: { origin }, multipart: { productName: "x" } })).status()).toBe(400);
+  const gif = { name: "a.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a") };
+  expect((await page.request.post(`/api/scans/${scanId}/request`, { headers: { origin }, multipart: { productName: "Milo tin", images: gif } })).status()).toBe(400);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.getByTestId("request-form")).toBeVisible();
+  const box = await page.getByTestId("request-form").boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThan(330); // full-width card on a phone
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "test-results/screens/mobile-product-not-found-form.png", fullPage: true });
 });
 
 test("another user can't report or request on a scan they don't own", async ({ page, browser, baseURL }) => {

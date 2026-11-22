@@ -10,7 +10,7 @@ import { serverEnv } from "./env";
  * Development/test: local directory outside the web root.
  * Images are never served from storage directly — only through an owner-checked route.
  */
-export type Bucket = "scan-images" | "reference-assets" | "counterfeit-assets" | "report-images";
+export type Bucket = "scan-images" | "reference-assets" | "counterfeit-assets" | "report-images" | "request-images";
 
 export interface StorageProvider {
   put(bucket: Bucket, objectPath: string, bytes: Uint8Array, contentType: string): Promise<void>;

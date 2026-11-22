@@ -22,6 +22,19 @@ export default defineConfig({
         }
       },
       testMatch: /mobile/
+    },
+    // DEMO_MODE server (scripts/e2e-demo.sh: only DEMO_MODE=true in its environment). Fake camera for the mobile path.
+    {
+      name: "demo",
+      use: {
+        ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, permissions: ["camera"],
+        baseURL: process.env.E2E_DEMO_BASE_URL ?? "http://localhost:3200",
+        launchOptions: {
+          executablePath: chrome,
+          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${process.env.FAKE_CAMERA ?? "/tmp/fake-camera.y4m"}`]
+        }
+      },
+      testMatch: /demo-mode/
     }
   ]
 });

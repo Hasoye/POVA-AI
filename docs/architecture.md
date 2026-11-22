@@ -95,7 +95,7 @@ Supabase integration is paused by product decision. The MVP runs on infrastructu
 | `POST /api/auth/otp/send` | anyone (rate-limited) | Phone/email + username → code |
 | `POST /api/auth/otp/verify` | anyone (rate-limited) | Verify → session → `complete_profile` → `claim_scan` |
 | `GET /api/scans/:id/result`, `/images/:imageId` | verified owner (RLS) | Read the result and private images |
-| `POST /api/scans/:id/report`, `/request` | verified owner | Report a product (unverified intake) / request verification |
+| `POST /api/scans/:id/report`, `/request` | verified owner | Report a product (unverified intake) / Product Not Found notification request (multipart: name, manufacturer, editable notify email, up to 3 optional extra photos → private `request-images`; scan photos stay linked — see decisions.md "Product not found + retry flow") |
 | `POST /api/auth/signout` | signed-in user | End the session |
 | `POST /api/admin/login/send`, `/verify` | staff emails only | Staff OTP sign-in (no enumeration, no signup) |
 | `GET /api/admin/images` | staff | Private image access for review |
@@ -111,6 +111,8 @@ All state-changing routes need a same-origin `Origin` header (CSRF) and go throu
 | Flow 1: landing → adaptive capture → analysis → verify gate → OTP → result | Built. Unit, DB, API and e2e (desktop + mobile camera) tested |
 | Supabase Auth / Storage, production AI adapter | Code written; **not yet run against real services** (no project or key in this workspace) |
 | Scan history, report product, request verification, sign out | Built, e2e tested |
+| Spot the Original game (`/game`, client-only, demo leaderboard) | Built, e2e tested |
+| Demo mode for staging (`DEMO_MODE=true`: no DB/auth/storage/AI; metadata-only cookie; demo result) | Built, unit + e2e tested |
 | Emerging anomaly clusters (PRD §21) | Built: pending review only, queued at 3 scans |
 | Admin (PRD §40): staff OTP login, catalogue, packaging versions, identifiers, structured features, references + provenance + review, Counterfeit Intelligence + clusters, review queue, verification requests, rule versions, audit log | Built, e2e tested |
 | Manufacturer portal (approved manufacturer users) | Database ready (RLS + approval); no UI yet |
