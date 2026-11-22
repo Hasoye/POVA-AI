@@ -5,6 +5,7 @@ import { Nav } from "@/components/Nav";
 import { ConfidenceChip, VerdictChip } from "@/components/Status";
 import { auth } from "@/lib/server/auth";
 import { getProfile } from "@/lib/server/profile";
+import { isDemoMode } from "@/lib/server/demo";
 import { listHistory } from "@/lib/server/user-actions";
 import styles from "./history.module.css";
 
@@ -19,7 +20,8 @@ const when = (iso: string) =>
  * Two-column card grid on desktop/tablet, one column on phones. Sign out lives in the site navigation.
  */
 export default async function HistoryPage() {
-  const userId = await auth().currentUserId();
+  // Demo scans are never saved, so demo mode always shows the signed-out state (no DB, no fake history).
+  const userId = isDemoMode() ? null : await auth().currentUserId();
   if (!userId) {
     return (
       <>

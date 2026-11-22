@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CHECK_LABELS, QUALITY_FEEDBACK, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
+import { CHECK_LABELS, QUALITY_FEEDBACK, retryChecklist, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
 import { setTorch as applyTorch, torchSupported, TORCH_OFF_UNSUPPORTED, type TorchState } from "@/lib/scan/torch";
 import { AiChecks } from "./AiChecks";
+import { RetryCard } from "./RetryCard";
 import { api, errorText, toJpeg, type Progress, type ScanView } from "./api";
 import { CheckIcon, CrossIcon, FlashIcon, GalleryIcon, ScanIcon, TrashIcon } from "../Icons";
 import styles from "./Scan.module.css";
@@ -11,6 +12,7 @@ import styles from "./Scan.module.css";
 const VIEW_ORDER = ["front", "back", "side", "barcode", "manufacturer", "expiry", "extra"];
 const CAPTURED_MS = 1000; // "moves immediately to next step after a second"
 const NOTHING_NEW_MS = 1800;
+const RETRY_SHEET_AFTER = 2; // consecutive unusable captures before the "check the following" sheet
 const HINT_INTERVAL_MS = 700;
 const AUTO_VERIFY_MS = 900; // brief "All required details captured" before the loader
 
@@ -27,6 +29,8 @@ type Feedback = { tone: "ok" | "warn" | "bad"; title: string; body?: string };
  * (too dark / glare) are presentation-only; the server still judges every photo.
  */
 export function CameraCapture(props: {
+  /** DEMO_MODE: show the "not uploaded or saved" notice. */
+  demo?: boolean;
   scanId: string;
   progress: Progress | null;
   onProgress: (p: Progress) => void;
@@ -51,6 +55,9 @@ export function CameraCapture(props: {
   const [retake, setRetake] = useState<ScanView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
+  // Consecutive unusable captures. After RETRY_SHEET_AFTER in a row, the pill alone isn't enough: show the retry sheet.
+  const poorStreak = useRef(0);
+  const [retrySheet, setRetrySheet] = useState<string[] | null>(null);
 
   // ---------------------------------------------------------------- camera
   useEffect(() => {
@@ -196,9 +203,14 @@ export function CameraCapture(props: {
         const issue = (p.lastImage?.issues[0] ?? "blur") as QualityIssue;
         const f = QUALITY_FEEDBACK[issue] ?? QUALITY_FEEDBACK.blur;
         showFeedback({ tone: "bad", ...f }); // stays until the retake
-        setAnnounce(`${f.title}. ${f.body}`);
+        poorStreak.current += 1;
+        if (poorStreak.current >= RETRY_SHEET_AFTER) {
+          setRetrySheet(retryChecklist(p.lastImage?.issues ?? [issue], p.next));
+          setAnnounce(`${f.title}. Please check the following before trying again.`);
+        } else setAnnounce(`${f.title}. ${f.body}`);
         return;
       }
+      poorStreak.current = 0;
       // A retake/replacement confirms what the new photo shows (its evidence may already have been ticked).
       const gained = target
         ? p.items.filter((i) => i.captured && view.found.includes(i.item))
@@ -353,9 +365,16 @@ export function CameraCapture(props: {
           </p>
         )}
 
+        {props.demo && <p className={styles.continueNote} data-testid="demo-notice">Demo scan — images are not uploaded or saved.</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
         <p className="sr-only" aria-live="polite">{announce}</p>
       </div>
+      {retrySheet && (
+        <RetryCard variant="sheet" testId="retry-sheet" items={retrySheet}
+          action={{ label: "Retry scan", icon: "scan", onClick: () => { setRetrySheet(null); poorStreak.current = 0; }, testId: "retry-sheet-action" }}
+          secondary={{ label: "Upload from gallery instead", onClick: () => { setRetrySheet(null); props.onUseUpload(); }, testId: "retry-sheet-gallery" }}
+          onDismiss={() => setRetrySheet(null)} />
+      )}
     </div>
   );
 }

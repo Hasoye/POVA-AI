@@ -3,6 +3,7 @@
 .head { text-align: center; }
 .title { font-family: var(--serif); font-weight: 500; font-size: 40px; letter-spacing: -0.8px; }
 .subtitle { color: var(--muted); font-size: 16px; letter-spacing: -0.32px; margin-top: 8px; }
+.demoNote { color: var(--muted-2); font-size: 13px; margin-top: 8px; }
 
 .card {
   width: 880px; max-width: 100%; background: #fff; border: 1px solid var(--border); border-radius: var(--radius-lg);

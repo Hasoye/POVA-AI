@@ -1,7 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
-import { FOUND_LABELS, nextView, QUALITY_GUIDANCE, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
+import { FOUND_LABELS, nextView, QUALITY_GUIDANCE, retryChecklist, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
 import { AiChecks } from "./AiChecks";
+import { RetryCard } from "./RetryCard";
 import { api, errorText, fileToJpeg, type Progress, type ScanView } from "./api";
 import { CheckIcon, CrossIcon, TrashIcon } from "../Icons";
 import styles from "./Capture.module.css";
@@ -23,6 +24,8 @@ const issueText = (issues: string[]) => [...new Set(issues.map((i) => QUALITY_GU
  * recalculated by the server after each change. "Enough to verify" comes only from the evidence engine.
  */
 export function UploadCapture(props: {
+  /** DEMO_MODE: show the "not uploaded or saved" notice. */
+  demo?: boolean;
   scanId: string;
   progress: Progress | null;
   onProgress: (p: Progress) => void;
@@ -118,6 +121,7 @@ export function UploadCapture(props: {
       <header className={styles.head}>
         <h1 className={styles.title}>Upload your product</h1>
         <p className={styles.subtitle}>Add a photo and we&apos;ll tell you exactly which views we still need.</p>
+        {props.demo && <p className={styles.demoNote} data-testid="demo-notice">Demo scan — images are not uploaded or saved.</p>}
       </header>
 
       <div
@@ -197,15 +201,10 @@ export function UploadCapture(props: {
                   Verify now <img src="/figma/arrow-right-white.svg" width={20} height={20} alt="" />
                 </button>
               ) : retake ? (
-                <div className={styles.nextRow}>
-                  <div>
-                    <h2 className={styles.nextTitle} data-testid="next-title">Retake needed: {retake.label}</h2>
-                    <p className={styles.nextReason}>That photo wasn&apos;t clear enough to read. {issueText(retake.issues).join(" ")} Make sure the whole product is in the photo.</p>
-                  </div>
-                  <button className={styles.secondaryCta} onClick={() => pick(retake)} disabled={working} data-testid="next-action">
-                    <UploadIcon /> Retake photo
-                  </button>
-                </div>
+                <RetryCard variant="inline" testId="retry-card"
+                  lead={`That ${retake.label.toLowerCase()} photo wasn't clear enough to read.`}
+                  items={retryChecklist(retake.issues, next)}
+                  action={{ label: "Retry image", icon: "upload", onClick: () => pick(retake), testId: "next-action", disabled: working }} />
               ) : next ? (
                 <div className={styles.nextRow}>
                   <div>

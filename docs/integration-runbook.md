@@ -17,6 +17,8 @@ Use a **development** Supabase project only. Credentials live in environment var
 | `E2E_TEST_PHONE`, `E2E_TEST_PHONE_OTP` *(optional)* | Supabase → Auth → Phone → test phone numbers | real phone-OTP e2e |
 | `E2E_BASE_URL` *(optional)* | URL of a deployed dev/preview build | real e2e against a deployment |
 
+**Staging/demo deployment (e.g. Vercel) without a backend:** set **only** `DEMO_MODE=true`. None of the variables above are needed, and none should be given fake values. Demo mode is explicit (only the exact value `true`), never a fallback. It runs no real verification and persists nothing (see decisions.md "Demo mode"). A real production deployment still needs the full provider configuration above, and the strict validation in `src/lib/server/env.ts` is unchanged.
+
 ## 2. Supabase dashboard settings (dev project)
 
 1. **Auth → Email templates → Magic Link:** the body must contain `{{ .Token }}` so a 6-digit code is emailed rather than only a link.

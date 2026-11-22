@@ -6,6 +6,7 @@ import { Nav } from "@/components/Nav";
 import { auth } from "@/lib/server/auth";
 import { UUID_RE } from "@/lib/server/http";
 import { getResult } from "@/lib/server/scans";
+import { isDemoMode } from "@/lib/server/demo";
 import { scanFlags } from "@/lib/server/user-actions";
 import styles from "../../result/[id]/result.module.css";
 import { ReportForm } from "./ReportForm";
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!UUID_RE.test(id)) notFound();
+  if (isDemoMode()) notFound(); // reports aren't available for demo scans (nothing is persisted)
   const userId = await auth().currentUserId();
   const result = userId ? await getResult(userId, id) : null;
   if (!userId || !result) notFound();

@@ -166,7 +166,7 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
   await noHorizontalOverflow(page);
   await page.screenshot({ path: "test-results/screens/mobile-result.png", fullPage: true });
 
-  // ---- Mobile menu (signed in): one link group, separated account action, desktop CTA tokens.
+  // ---- Mobile menu (signed in): one link group (no Sign out), desktop CTA tokens.
   await page.getByRole("button", { name: "Open menu" }).click();
   const menu = page.getByTestId("mobile-menu");
   await expect(menu).toBeVisible();
@@ -179,12 +179,8 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
   for (const l of linkStyles) expect(l).toEqual({ ...linkStyles[0], h: l.h, x: linkStyles[0]?.x });
   expect(linkStyles.every((l) => l.h >= 44)).toBe(true);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(0); // not on My scans → no active state
-  const signOut = menu.getByTestId("sign-out");
-  const so = await signOut.evaluate((e) => ({ size: getComputedStyle(e).fontSize, weight: getComputedStyle(e).fontWeight, color: getComputedStyle(e).color, h: e.getBoundingClientRect().height, y: e.getBoundingClientRect().y }));
-  expect({ size: so.size, weight: so.weight, color: so.color }).toEqual({ size: linkStyles[0]?.size, weight: linkStyles[0]?.weight, color: linkStyles[0]?.color });
-  const lastLink = await links.last().boundingBox();
-  expect(lastLink && so.y >= lastLink.y + lastLink.height + 8, "sign out separated from navigation").toBe(true);
-  expect(so.h).toBeGreaterThanOrEqual(44);
+  await expect(menu.getByTestId("sign-out")).toHaveCount(0); // Sign out is not part of the persistent navigation
+  await expect(menu.getByText("Sign out")).toHaveCount(0);
   const cta = menu.getByTestId("menu-cta");
   const tokens = await page.evaluate(() => {
     const probe = document.createElement("div");
@@ -208,7 +204,7 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
   await page.getByRole("button", { name: "Open menu" }).click();
   await expect(page.getByTestId("mobile-menu").locator('[aria-current="page"]')).toHaveText("My scans"); // active only on its route
   await page.setViewportSize({ width: 375, height: 640 });
-  for (const id of ["menu-link", "sign-out", "menu-cta"]) {
+  for (const id of ["menu-link", "menu-cta"]) {
     const el = page.getByTestId("mobile-menu").getByTestId(id).last();
     await el.scrollIntoViewIfNeeded();
     const b = await el.boundingBox();
@@ -338,6 +334,40 @@ test("mobile: a poor capture gives a corrective instruction and the retake repla
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
   // Server truth: after the retake the scan still holds exactly one photo (the poor one was replaced, not added to).
   await expect.poll(() => imageCounts).toEqual([1, 1]);
+});
+
+test("mobile: repeated poor captures open the retry sheet with guidance for what failed", async ({ page }) => {
+  await page.goto("/scan");
+  await cameraReady(page);
+  await page.route("**/api/scans/*/images", async (route) => {
+    const res = await route.fetch();
+    const json = (await res.json()) as {
+      lastImage: { id: string; usable: boolean; issues: string[] };
+      images: { id: string; usable: boolean; issues: string[]; found: string[] }[];
+      items: { captured: boolean }[];
+      sufficient: boolean;
+    };
+    json.lastImage = { ...json.lastImage, usable: false, issues: ["glare"] };
+    json.images = json.images.map((i) => (i.id === json.lastImage.id ? { ...i, usable: false, issues: ["glare"], found: [] } : i));
+    json.items = json.items.map((i) => ({ ...i, captured: false }));
+    json.sufficient = false;
+    await route.fulfill({ response: res, json });
+  }, { times: 2 });
+  await page.getByTestId("tap-to-scan").click();
+  await expect(guidance(page)).toContainText(/glare/i);
+  await expect(page.getByTestId("retry-sheet")).toHaveCount(0); // one poor photo: the pill is enough
+  await page.getByTestId("tap-to-scan").click();
+  const sheet = page.getByTestId("retry-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("Please check the following before trying again");
+  await expect(sheet.getByTestId("retry-items")).toContainText("Tilt the product away from lights to avoid glare");
+  await expect(sheet.getByTestId("retry-items")).toContainText("Make sure all text and labels are visible");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "test-results/screens/mobile-retry-sheet.png" });
+  await page.getByTestId("retry-sheet-action").click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByTestId("tap-to-scan").click(); // camera still live: the retry works
+  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
 });
 
 test("mobile: camera permission denied → gallery fallback, no technical error", async ({ page }) => {

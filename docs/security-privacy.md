@@ -32,6 +32,8 @@ PRD §47–§53. Defence in depth: the UI hides, the server authorises, RLS rest
 
 Magic-byte type detection (JPEG/PNG/WebP only — no SVG), 10 MB limit, server-built UUID paths (no client filenames, no traversal), private buckets with bucket-level MIME/size limits, short-lived signed URLs, every image re-encoded server-side (auto-orient, all EXIF/GPS metadata stripped, max 2000px), never executed. Images are served only through an owner-checked route, never from a public URL.
 
+**Demo mode (`DEMO_MODE=true`, staging only):** an upload's bytes are validated (magic-byte type, size, owning demo scan, same-origin) and discarded within the request. They are never written to disk, a database, Supabase, Vercel Blob or any other storage, and never sent to an AI provider. Previews stay as browser-local object URLs. The only state is one httpOnly cookie of scan metadata (scan id, image ids, step indexes, about 40 bytes per photo), scoped to `/api/scans` with a 1-hour lifetime. Reports, product requests, history and image reads are unavailable for demo scans.
+
 ## Privacy (PRD §51)
 
 - No precise location, contacts or device data collected. Report location is optional, free-text, coarse.

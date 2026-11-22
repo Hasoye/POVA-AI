@@ -1,0 +1,37 @@
+/* Retry state — reference "Image added failed" (bottom card over the camera, checklist, lavender Retry CTA). */
+.card { display: flex; flex-direction: column; gap: 16px; background: #fff; }
+.title { font-family: var(--serif); font-weight: 500; font-size: 22px; line-height: 1.25; letter-spacing: -0.44px; color: #000; text-align: center; text-wrap: balance; }
+.lead { color: var(--muted); font-size: 14px; line-height: 1.5; text-align: center; margin-top: -6px; }
+.inline .lead { text-align: left; }
+.list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: #3d3a3a; font-family: var(--serif); font-size: 15px; line-height: 1.45; letter-spacing: -0.3px; }
+.list li::marker { color: var(--muted-2); }
+/* Same lavender secondary CTA as the upload actions ("Retry image" in the reference) */
+.action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 15px 24px; border: 0;
+  border-radius: var(--radius-pill); background: var(--purple-50); color: var(--purple); font-weight: 500; font-size: 16px; letter-spacing: -0.48px;
+}
+.action:hover { background: #ebdfff; }
+.action:disabled { opacity: 0.6; }
+.action:focus-visible, .secondary:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.secondary { background: none; border: 0; color: var(--purple); font-size: 13px; text-decoration: underline; padding: 6px; align-self: center; }
+
+/* inline (desktop upload card): a calm bordered card in place of the guidance row */
+.inline { border: 1px solid #f1c9c9; border-radius: var(--radius-md); padding: 20px 24px; }
+.inline .title { font-size: 18px; text-align: left; }
+.inline .action { width: auto; align-self: flex-start; padding: 13px 24px; font-size: 15px; }
+
+/* page (scan error) */
+.page { width: 520px; max-width: 100%; background: var(--surface-2); border-radius: var(--radius-lg); padding: 32px; }
+.page .title { font-size: 26px; }
+
+/* sheet (mobile camera) */
+.scrim { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; background: rgba(0,0,0,0.28); }
+.scrimClose { flex: 1; background: none; border: 0; cursor: default; }
+.sheet { border-radius: 24px 24px 0 0; padding: 12px 24px max(24px, env(safe-area-inset-bottom)); box-shadow: 0 -12px 32px rgba(0,0,0,0.12); }
+.handle { width: 64px; height: 4px; border-radius: 4px; background: #d9d9d9; align-self: center; margin-bottom: 4px; }
+@media (max-width: 767px) {
+  .inline { padding: 16px; }
+  .inline .action { width: 100%; }
+  .page { padding: 24px 20px; }
+  .page .title { font-size: 22px; }
+}

@@ -33,8 +33,8 @@ export default function Landing() {
               Now check if it&rsquo;s <em>original.</em>
             </h1>
             <Link href="/scan" className={styles.primary} data-testid="start-scan">
-              <img src="/figma/upload-white.svg" width={32} height={32} alt="" />
-              Upload image
+              Verify product
+              <img src="/figma/arrow-right-white.svg" width={24} height={24} alt="" data-testid="start-scan-arrow" />
             </Link>
           </div>
           {/* Figma 24:748 "ORIGINAL" stamp: asset pending re-export (Figma MCP limit). */}

@@ -1,5 +1,5 @@
 import "server-only";
-import { asUser } from "./db";
+import { asUser, db } from "./db";
 
 export type ProfileResult = { ok: true; username: string } | { ok: false; reason: "username_taken" | "invalid_username" };
 
@@ -23,4 +23,11 @@ export async function getProfile(userId: string): Promise<{ username: string } |
     const [p] = await tx<{ username: string }[]>`select username from public.profiles where id = ${userId}`;
     return p ?? null;
   });
+}
+
+/** The account's verified email, if it signed in with email (used to prefill "notify me" fields). Never exposed elsewhere. */
+export async function getAccountEmail(userId: string): Promise<string | null> {
+  // auth.users is only readable by the server's own connection (same as the admin session lookup).
+  const [u] = await db()<{ email: string | null }[]>`select email from auth.users where id = ${userId}`;
+  return u?.email ?? null;
 }

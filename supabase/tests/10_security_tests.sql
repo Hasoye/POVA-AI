@@ -222,6 +222,29 @@ set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000b';
 select t.ok(t.count($$select * from public.emerging_anomaly_clusters where independent_users < 5$$) >= 1, 'staff can see and investigate clusters below the threshold');
 reset role;
 
+-- ---------------------------------------------------------------- product requests: notify email + extra photos (private)
+set role service_role;
+insert into public.product_verification_requests (id, user_id, scan_id, description, notify_email) values
+  ('7a000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001', 'Product: Test', 'u1@example.test');
+insert into public.product_verification_request_images (request_id, storage_path, mime_type) values
+  ('7a000000-0000-4000-8000-000000000001', '7a000000-0000-4000-8000-000000000001/x.jpg', 'image/jpeg');
+select t.throws($$insert into public.product_verification_requests (user_id, notify_email) values ('00000000-0000-4000-8000-000000000001', 'not an email')$$, 'request notify email must be a valid address');
+select t.throws($$insert into public.product_verification_request_images (request_id, storage_path, mime_type) values ('7a000000-0000-4000-8000-000000000001', 'y.gif', 'image/gif')$$, 'request images are jpeg/png/webp only');
+reset role;
+set role anon;
+select t.throws($$select * from public.product_verification_request_images$$, 'anon cannot read request images');
+reset role;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
+select t.ok(t.count($$select * from public.product_verification_request_images$$) = 1, 'requester sees their own request images');
+select t.throws($$insert into public.product_verification_request_images (request_id, storage_path, mime_type) values ('7a000000-0000-4000-8000-000000000001', 'z.jpg', 'image/jpeg')$$, 'users cannot write request image rows directly');
+select t.ok(t.count($$select * from storage.objects where bucket_id = 'request-images'$$) = 0, 'users cannot list request-image storage');
+set request.jwt.claim.sub = '00000000-0000-4000-8000-000000000002';
+select t.ok(t.count($$select * from public.product_verification_request_images$$) = 0, 'other users cannot see request images');
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000b';
+select t.ok(t.count($$select * from public.product_verification_request_images$$) = 1, 'staff can see request images for review');
+reset role;
+
 -- ---------------------------------------------------------------- account deletion cascades (privacy)
 delete from auth.users where id = '00000000-0000-4000-8000-000000000001';
 select t.ok(not exists (select 1 from public.user_product_reports where user_id = '00000000-0000-4000-8000-000000000001')

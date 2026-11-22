@@ -8,7 +8,13 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Now check if it’s");
   await expect(page.getByText("NAFDAC data")).toHaveCount(0); // PRD §24: no automated-NAFDAC claim
-  await page.getByTestId("start-scan").click();
+  // Primary CTA: "Verify product →" — arrow only, no upload icon, same /scan destination.
+  const landingCta = page.getByTestId("start-scan");
+  await expect(landingCta).toHaveText("Verify product");
+  await expect(landingCta).toHaveAttribute("href", "/scan");
+  await expect(landingCta.locator('img[src*="arrow-right-white"]')).toHaveCount(1);
+  await expect(landingCta.locator('img[src*="upload"]')).toHaveCount(0);
+  await landingCta.click();
 
   await expect(page.getByTestId("upload-capture")).toBeVisible();
   await expect(page.getByText(/Side \d of \d/)).toHaveCount(0); // PRD §8: no fixed side count
@@ -241,8 +247,12 @@ test("desktop: barcode read from a photo belongs to another product → Major Mi
 test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ page }) => {
   await page.goto("/scan");
   await page.getByTestId("file-input").setInputFiles(await solidPng(page, "#050505", "dark.png"));
-  await expect(page.getByTestId("next-title")).toHaveText(/^Retake needed/);
+  // Retry card: a fixable issue with a checklist based on what actually failed.
+  await expect(page.getByTestId("retry-card")).toContainText("Please check the following before trying again");
+  await expect(page.getByTestId("retry-items")).toContainText("Use clear, well-lit photos");
+  await expect(page.getByTestId("next-action")).toHaveText(/Retry image/);
   await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Find better lighting.");
+  await page.screenshot({ path: "test-results/screens/desktop-retry-card.png", fullPage: true });
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   // Retaking replaces the poor photo instead of piling up another one.
   const chooser = page.waitForEvent("filechooser");
@@ -250,4 +260,16 @@ test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ pa
   await (await chooser).setFiles(PHOTO);
   await expect(page.locator('[data-testid="view-card"][data-view="front"][data-usable="true"]')).toBeVisible();
   await expect(page.getByTestId("view-card")).toHaveCount(1);
+});
+
+test("desktop: a scan that can't start shows a retry state, and Try again recovers", async ({ page }) => {
+  await page.route("**/api/scans", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.continue()), { times: 1 });
+  await page.goto("/scan");
+  await expect(page.getByTestId("scan-error")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "We couldn't start your scan" })).toBeVisible();
+  await expect(page.getByTestId("scan-retry")).toContainText("Please check the following before trying again");
+  await expect(page.getByTestId("scan-retry")).toContainText("connected to the internet");
+  await page.screenshot({ path: "test-results/screens/desktop-scan-error-retry.png", fullPage: true });
+  await page.getByTestId("scan-retry-action").click();
+  await expect(page.getByTestId("upload-capture")).toBeVisible();
 });

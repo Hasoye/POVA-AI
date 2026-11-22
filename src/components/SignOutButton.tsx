@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 
-/** Sign out. Lives in the site navigation (desktop links and mobile menu), styled by the caller. */
+/** Sign out button (not shown in the persistent navigation; kept for future account flows). The API is POST /api/auth/signout. */
 export function SignOutButton({ className, onDone }: { className?: string; onDone?: () => void }) {
   const router = useRouter();
   return (

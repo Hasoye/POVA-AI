@@ -44,7 +44,7 @@ const post = <T,>(url: string, body?: unknown) =>
 
 export const api = {
   session: () => call<{ authenticated: boolean; username?: string | null }>("/api/auth/session"),
-  createScan: () => post<{ scanId: string; authenticated: boolean }>("/api/scans"),
+  createScan: () => post<{ scanId: string; authenticated: boolean; demo?: boolean }>("/api/scans"),
   uploadImage: (scanId: string, file: Blob, source: "camera" | "gallery" | "guided", hint: string | null, replaces?: string) => {
     const fd = new FormData();
     fd.set("file", file, "capture.jpg");

@@ -10,6 +10,7 @@ npm run db:dev         # (re)create the local dev database with fictional seed d
 npm run test:storage   # local storage retention/purge
 npm run eval:ai        # real-AI evaluation, 14 scenarios (needs AI_PROVIDER_API_KEY, AI_MODEL_ID in env or .env.local); EVAL_DRY=1 harness check
 npm run test:gemini-mock  # Gemini adapter end-to-end through the app against a local mock endpoint (no key)
+npm run test:e2e:demo  # production build started with ONLY DEMO_MODE=true (no DB/auth/storage/AI vars) on :3200 + Playwright demo project
 ```
 
 
@@ -79,3 +80,63 @@ API/integration tests for each route, auth/OTP flow against a Supabase test proj
 - Final refinement (2026-11-22): E2E asserts the upload empty state (no body copy, subheading smaller than the page heading), no "AI checks" label with checkpoints present, upload icon on the needed-next slot and Replace, full-width Verify now with no banner, primary action within the viewport at 1440×900 and 1280×800 (also with 3 views), result hero (verdict + "High confidence" chip + one reason; explanation moved lower), mobile hero above the photos, My scans two columns at 1440/1280/768 and one at 375, no Sign out on My scans, whole history card opens the result, and stale-session recovery (deleted user → signed out, no FK error, no scan attached).
 - Evidence gate: `tests/server/evidence-gate.test.ts` (shared rule, drift guard, no request-controlled bypass), `tests/e2e/evidence-gate.spec.ts` (direct API rejected for unidentifiable product, conflicting details, missing medicine batch/expiry, front-only incl. forged flags/tokens; eligible no-barcode scan accepted), `npm run test:eval-internal` (harness evaluates incomplete scenarios via the internal route).
 - Security: `/status` returns only neutral stage data before verification; another client cannot delete a scan's photos.
+
+## Product not found + retry (2026-11-22)
+- Unit (`tests/verification/retry-and-request.test.ts`): `retryChecklist` ordering, dynamic guidance, dedupe and cap; `RequestInput` email normalisation and validation.
+- DB (`10_security_tests.sql`): `notify_email` format check; request image MIME check; anon can't read request images; the owner and staff can, other users can't; users can't write image rows.
+- E2E desktop (`user-features`):
+  - Product not found page: heading, copy and the not-fake note, with no verdict hero.
+  - Email prefill.
+  - Client validation: no POST until valid.
+  - Wrong file type refused; file row add/remove; upload via the chooser; multipart submit.
+  - Thank-you state replaces the heading; promo with an inert CTA; remembered on reload.
+  - 390px layout with no overflow.
+  - Server 400s for a bad email, a short name and a GIF.
+- E2E desktop (`desktop-flow`): retry card with a lighting tip and "Retry image" replacing the poor photo; a scan that can't start shows a retry page, and Try again recovers.
+- E2E mobile (`mobile-flow`): one glare capture → pill only; two → retry sheet with glare guidance; Retry scan closes it and the camera captures.
+
+## Spot the Original (2026-11-22)
+- `tests/e2e/game-desktop.spec.ts`:
+  - default state: two products side by side, nothing selected, no confirm button;
+  - image names don't reveal the answer;
+  - selecting and changing a selection (mouse and keyboard); no submit until "Am I right?";
+  - correct answer: +10 and the streak modal (Escape closes it);
+  - incorrect answer: Fake / Original labels and three Key differences;
+  - Try again: same round, score unchanged, no reload, a retry earns no points;
+  - all 5 rounds, including the 250 ml and barcode-rule clues; "You got X out of 5"; Play again resets;
+  - Verify a product links to `/scan`;
+  - leaderboard closes via the close button (focus returns), Escape and outside click;
+  - sound toggle is aria-pressed with no audio element;
+  - nav and footer Play game link to `/game`.
+- `tests/e2e/game-mobile.spec.ts`:
+  - at 320/375/390/430px: products stacked and nearly full width, full-width confirm, no horizontal overflow in the default, incorrect, streak and correct states;
+  - leaderboard and streak are bottom sheets anchored to the bottom that close;
+  - menu Play game opens `/game`.
+- `user-features`: the Product not found "Play now" links to `/game`.
+- Game refinements (2026-11-22):
+  - result appears before any streak; no streak after individual rounds; the streak follows completion once per session;
+  - the first round fits the viewport at 1440×900, 1366×768 and 1280×720;
+  - mobile "Am I right?" is fixed at 320×568, 375×667, 390×844 and 430×932, doesn't cover the second product, and disappears after confirming;
+  - music: one `<audio>`, paused until the first interaction, mute and unmute (also by keyboard) resume rather than restart, keeps playing across rounds;
+  - leaderboard: opens and closes with animation, its body scrolls, page scroll is locked;
+  - the nav stays opaque (alpha ≥ 0.95) after scrolling.
+- Music + nav fixes (2026-11-22):
+  - Sign out is absent from the desktop nav and the mobile menu;
+  - the only round floating button in the game is the lavender music control; there is no Next dev indicator;
+  - the music preference starts on; the first interaction calls `play()` exactly once;
+  - mute pauses and unmute resumes, also by keyboard;
+  - one `<audio>`, never re-created, across rounds;
+  - the source is `/game/audio/spot-the-original-loop.mp3`: 200, `audio/mpeg`, decodes to more than 15 s, RMS above 0.1;
+  - `tests/server/next-config.test.ts` checks `devIndicators: false`.
+  - Production builds don't run React Strict Mode's double mount, so the music was also checked by hand under `next dev` in Chrome (desktop and mobile) by measuring the element's live output signal.
+- Demo mode (2026-11-22):
+  - `tests/server/demo-mode.test.ts` runs with every backend variable removed and tripwires on env/DB/auth/storage/AI. It covers:
+    - session, scan creation (UUID, same-origin), and three captures giving front → back label → barcode → sufficient;
+    - invalid type, missing file, foreign scan and bad origin refused;
+    - remove, retake and replace recalculating guidance backward and forward;
+    - analyze returning every real stage key `done`, gated like production; status;
+    - report, request and result routes refusing with 403;
+    - cookie tamper and size limits;
+    - `serverEnv()` staying strict.
+  - `tests/e2e/demo-mode.spec.ts` (via `npm run test:e2e:demo`): landing "Verify product →"; the desktop guided upload with remove and retake through the progress screen to the demo result (no OTP, no claims, no %, barcode rule, no report/request, no third-party uploads); mobile camera to the demo result; the game.
+  - The normal `desktop-flow` test also checks the CTA. `scripts/e2e.sh` now runs only the desktop and mobile projects.

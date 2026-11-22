@@ -129,3 +129,12 @@
 /* Shared with the report page (/report/[id]): single centred column + text link. */
 .col { width: 640px; max-width: 100%; display: flex; flex-direction: column; gap: 32px; }
 .textCenter { text-align: center; color: var(--purple); font-size: 14px; text-decoration: underline; }
+
+/* Product not found (dedicated view): centred column, form card ~600px. */
+.notFoundPage { gap: 0; }
+.notFound { width: 600px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 32px; }
+.notFake { color: var(--muted); font-size: 13px; line-height: 1.5; text-wrap: balance; }
+.notFake svg { display: inline-block; vertical-align: -3px; margin-right: 6px; }
+@media (max-width: 767px) {
+  .notFound { gap: 24px; }
+}
