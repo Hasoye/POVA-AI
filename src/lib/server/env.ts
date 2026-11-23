@@ -25,6 +25,11 @@ const ServerEnv = z
     AI_PROVIDER_API_KEY: z.string().min(1).optional(),
     AI_MODEL_ID: z.string().min(1).optional(),
     LOCAL_STORAGE_DIR: z.string().default(".data/storage"),
+    /**
+     * Secret for the scheduled storage cleanup (/api/internal/storage-cleanup). Vercel Cron sends it as
+     * "Authorization: Bearer <CRON_SECRET>". Without it the route does nothing (404).
+     */
+    CRON_SECRET: z.string().min(32).optional(),
     /** Test-only override (local mock Gemini server). Refused in production. */
     GEMINI_API_BASE_URL: z.string().url().optional()
   })

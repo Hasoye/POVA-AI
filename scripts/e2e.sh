@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DB=pova_e2e
 rm -rf .data/e2e
-LOCAL_STORAGE_DIR=.data/e2e bash scripts/dev-db.sh "$DB" >/dev/null
+LOCAL_STORAGE_DIR=.data/e2e bash scripts/dev-db.sh "$DB" --demo >/dev/null
 ffmpeg -loglevel error -y -loop 1 -i tests/e2e/fixtures/product.jpg -t 30 -r 10 -vf "scale=640:852,format=yuv420p" /tmp/fake-camera.y4m
 export APP_ENV=test DATABASE_URL="postgres://postgres:${PGPASSWORD:-postgres}@127.0.0.1:5432/$DB" \
   SESSION_SECRET="e2e-$(openssl rand -hex 24)" AUTH_PROVIDER=dev STORAGE_PROVIDER=local AI_PROVIDER=dev LOCAL_STORAGE_DIR=.data/e2e TRUST_PROXY_HEADERS=1

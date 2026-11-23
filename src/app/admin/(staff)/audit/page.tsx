@@ -1,29 +1,59 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/server/admin";
-import { asUser, db } from "@/lib/server/db";
-import { fmt } from "../../ui";
+import { asUser } from "@/lib/server/db";
+import { actorLabel, dayTime, describeActivity } from "@/lib/admin/presentation";
+import { EmptyState, PageHeader, TechnicalDetails } from "../../components";
+import { activity } from "../../queries";
 import styles from "../../admin.module.css";
 
-/** PRD §54: privileged actions with actor, action, object, time and before/after state. Append-only. */
+const AREAS: [string, string][] = [
+  ["", "Everything"], ["product_variants", "Products"], ["manufacturers", "Manufacturers"], ["packaging_versions", "Packaging versions"],
+  ["genuine_references", "Trusted references"], ["counterfeit_patterns", "Counterfeit patterns"], ["emerging_anomaly_clusters", "Scan anomalies"],
+  ["verification_rule_versions", "Verification rules"], ["user_roles", "Staff roles"]
+];
+
+/**
+ * Activity Log (route /admin/audit). The immutable audit trail, described in plain language.
+ * Every stored field (table, object id, actor role, before/after state) stays available under "View technical details".
+ */
 export default async function Audit({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
   const staff = await requireAdmin();
   const { type } = await searchParams;
-  const rows = await asUser(staff.userId, (tx) => tx<{ id: number; actor: string | null; actor_role: string; action: string; object_type: string; object_id: string | null; before_state: unknown; after_state: unknown; created_at: Date }[]>`
-    select a.id, a.actor_id::text as actor, a.actor_role, a.action, a.object_type, a.object_id, a.before_state, a.after_state, a.created_at
-    from public.audit_logs a
-    where (${type ?? null}::text is null or a.object_type = ${type ?? null}) order by a.id desc limit 200`);
-  // Staff identities (emails live in the auth schema, not readable by the session role) resolved server-side.
-  const ids = [...new Set(rows.map((r) => r.actor).filter((x): x is string => !!x))];
-  const names = new Map((ids.length ? await db()<{ id: string; label: string }[]>`
-    select u.id::text as id, coalesce(p.username, u.email) as label from auth.users u left join public.profiles p on p.id = u.id where u.id = any(${ids}::uuid[])` : []).map((r) => [r.id, r.label]));
+  const data = await asUser(staff.userId, (tx) => activity(tx, 200, type || null));
   return (
     <>
-      <h1 className={styles.h1}>Audit log</h1>
-      <section className={styles.panel}>
-        <table className={styles.table}><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Object</th><th>Change</th></tr></thead>
-          <tbody>{rows.map((r) => (
-            <tr key={r.id} data-testid="audit-row"><td>{fmt(r.created_at)}</td><td>{r.actor ? names.get(r.actor) ?? r.actor.slice(0, 8) : "system"}<br /><span className={styles.muted}>{r.actor_role}</span></td><td>{r.action}</td>
-              <td>{r.object_type}<br /><span className={styles.muted}>{r.object_id?.slice(0, 8)}</span></td>
-              <td><details><summary className={styles.muted}>before / after</summary><pre className={styles.pre}>{JSON.stringify({ before: r.before_state, after: r.after_state }, null, 2)}</pre></details></td></tr>))}</tbody></table>
+      <PageHeader title="Activity Log" intro="Who changed what, and when." />
+      <nav className={styles.tabs} aria-label="Filter activity">
+        {AREAS.map(([key, name]) => (
+          <Link key={key || "all"} href={key ? `/admin/audit?type=${key}` : "/admin/audit"} className={styles.tab} aria-current={(type ?? "") === key ? "page" : undefined}>{name}</Link>
+        ))}
+      </nav>
+      <section className={styles.panel} aria-label="Activity">
+        {data.rows.length === 0 ? <EmptyState title="No activity yet." /> : (
+          <ul className={styles.rows}>
+            {data.rows.map((r) => {
+              const a = describeActivity(r, data.look);
+              return (
+                <li key={r.id} className={styles.activity} data-testid="audit-row">
+                  <div className={styles.rowMain}>
+                    <p className={styles.rowTitle}>{a.title}</p>
+                    {a.subject && <p className={styles.body}>{a.subject}</p>}
+                    <p className={styles.muted}>by {actorLabel(r.actor, data.names, r.actor_role)} · {dayTime(r.created_at)}</p>
+                  </div>
+                  <TechnicalDetails>
+                    <dl className={styles.facts}>
+                      <div><dt>Table</dt><dd><code>{r.object_type}</code></dd></div>
+                      <div><dt>Action</dt><dd><code>{r.action}</code></dd></div>
+                      <div><dt>Object ID</dt><dd><code>{r.object_id ?? "—"}</code></dd></div>
+                      <div><dt>Actor role</dt><dd><code>{r.actor_role}</code></dd></div>
+                    </dl>
+                    <pre className={styles.pre}>{JSON.stringify({ before: r.before_state, after: r.after_state }, null, 2)}</pre>
+                  </TechnicalDetails>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
     </>
   );

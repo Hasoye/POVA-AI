@@ -1,32 +1,64 @@
+import Link from "next/link";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
-import { setRequestStatus } from "../../actions";
+import { relativeDay, requestCoverage } from "@/lib/admin/presentation";
+import { setRequestGroupStatus } from "../../actions";
+import { EmptyState, PageHeader, Section, StatusBadge } from "../../components";
 import { Flash, type SP } from "../../Flash";
-import { Badge, fmt } from "../../ui";
+import { openRequestGroups } from "../../queries";
 import styles from "../../admin.module.css";
 
-/** PRD §39: requests help prioritise which products need trusted references. */
+/**
+ * Product Requests (route /admin/requests): products customers want P.O.V.A to support.
+ * Flow: user demand → add/source product → capture genuine reference → verify reference → scanning enabled.
+ */
 export default async function Requests({ searchParams }: { searchParams: SP }) {
   const staff = await requireStaff();
-  const d = await asUser(staff.userId, async (tx) => ({
-    rows: await tx<{ id: string; product_name: string | null; manufacturer_name: string | null; status: string; created_at: Date }[]>`
-      select id, product_name, manufacturer_name, status::text as status, created_at from public.product_verification_requests order by (status = 'unverified') desc, created_at desc limit 200`,
-    top: await tx<{ name: string; n: number }[]>`select lower(product_name) as name, count(*)::int as n from public.product_verification_requests where product_name is not null and status in ('unverified','under_review') group by 1 order by n desc limit 10`
-  }));
+  const d = await asUser(staff.userId, async (tx) => ({ groups: await openRequestGroups(tx) }));
+  // Unsupported first (they're the ones blocking customers), then by demand.
+  const groups = [...d.groups].sort((a, b) => Number(!!a.match?.isSupported) - Number(!!b.match?.isSupported) || b.count - a.count);
+
   return (
     <>
-      <h1 className={styles.h1}>Verification requests</h1>
+      <PageHeader title="Product Requests" intro="Products customers want P.O.V.A to support." />
       <Flash sp={await searchParams} />
-      <section className={styles.panel}><h2 className={styles.h2}>Most requested</h2>
-        <p className={styles.muted}>{d.top.map((t) => `${t.name} (${t.n})`).join(" · ") || "No open requests."}</p></section>
-      <section className={styles.panel}>
-        <table className={styles.table}><thead><tr><th>Product</th><th>Manufacturer</th><th>Requested</th><th>Status</th><th /></tr></thead>
-          <tbody>{d.rows.map((r) => (
-            <tr key={r.id} data-testid="request-row"><td>{r.product_name ?? "—"}</td><td>{r.manufacturer_name ?? "—"}</td><td>{fmt(r.created_at)}</td><td><Badge v={r.status} /></td>
-              <td><form action={setRequestStatus} className={styles.inline}><input type="hidden" name="id" value={r.id} />
-                <select name="status" className={styles.select}><option value="under_review">Under review</option><option value="actioned">Actioned (references added)</option><option value="dismissed">Dismissed</option></select>
-                <button className={styles.btnGhost}>Update</button></form></td></tr>))}</tbody></table>
-      </section>
+      <ol className={styles.flow} aria-label="How a request becomes a supported product">
+        <li>Customer demand</li><li>Add or source the product</li><li>Capture a genuine reference</li><li>Verify the reference</li><li>Scanning enabled</li>
+      </ol>
+      <Section title="Open requests by product" testId="request-groups">
+        {groups.length === 0 ? (
+          <EmptyState title="No open product requests." testId="requests-empty" />
+        ) : (
+          <ul className={styles.rows}>
+            {groups.map((g) => {
+              const cov = requestCoverage(g.match ? { isSupported: g.match.isSupported, trustedRefs: g.match.trustedRefs } : null);
+              const href = cov.action === "add_product" ? `/admin/catalogue?add=1&name=${encodeURIComponent(g.name)}` : `/admin/variants/${g.match?.variantId ?? ""}`;
+              const cta = cov.action === "add_product" ? "Add to Products" : cov.action === "create_reference" ? "Create reference" : "Open product";
+              return (
+                <li key={g.key} className={styles.row} data-testid="request-group">
+                  <div className={styles.rowMain}>
+                    <p className={styles.rowTitle}>{g.match?.label ?? g.name}</p>
+                    <p className={styles.muted}>
+                      <strong>{g.count} {g.count === 1 ? "request" : "requests"}</strong> · last requested {relativeDay(g.latest)}{g.manufacturer ? ` · Manufacturer: ${g.manufacturer}` : ""}
+                    </p>
+                  </div>
+                  <div className={styles.rowSide}>
+                    <StatusBadge label={cov.label} tone={cov.tone} testId="request-coverage" />
+                    {(cov.action === "add_product" && !staff.isAdmin) ? <span className={styles.hint}>Admin only</span>
+                      : <Link href={href} className={styles.btnGhost}>{cta}</Link>}
+                    <span className={styles.inline}>
+                      <form action={setRequestGroupStatus}><input type="hidden" name="key" value={g.key} /><input type="hidden" name="status" value="actioned" />
+                        <button className={styles.btnLink} data-testid="request-done">Done</button></form>
+                      <form action={setRequestGroupStatus}><input type="hidden" name="key" value={g.key} /><input type="hidden" name="status" value="dismissed" />
+                        <button className={styles.btnLink} data-testid="request-dismiss">Dismiss</button></form>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
     </>
   );
 }

@@ -12,7 +12,7 @@ if [ "${AI_ONLY:-}" = "1" ]; then
   req AI_PROVIDER_API_KEY AI_MODEL_ID
   [ "$missing" = 0 ] || exit 2
   DB=pova_e2e_real; rm -rf .data/e2e-real
-  LOCAL_STORAGE_DIR=.data/e2e-real bash scripts/dev-db.sh "$DB" >/dev/null
+  LOCAL_STORAGE_DIR=.data/e2e-real bash scripts/dev-db.sh "$DB" --demo >/dev/null
   export APP_ENV=test DATABASE_URL="postgres://postgres:${PGPASSWORD:-postgres}@127.0.0.1:5432/$DB" AUTH_PROVIDER=dev STORAGE_PROVIDER=local \
     AI_PROVIDER=anthropic LOCAL_STORAGE_DIR=.data/e2e-real SESSION_SECRET="e2e-$(openssl rand -hex 24)"
 else

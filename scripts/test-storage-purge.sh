@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PGPASSWORD="${PGPASSWORD:-postgres}"
 DB=pova_purge_test; DIR=.data/purge-test; URL="postgres://postgres:${PGPASSWORD}@127.0.0.1:5432/$DB"
-rm -rf "$DIR"; LOCAL_STORAGE_DIR="$DIR" bash scripts/dev-db.sh "$DB" >/dev/null
+rm -rf "$DIR"; LOCAL_STORAGE_DIR="$DIR" bash scripts/dev-db.sh "$DB" --demo >/dev/null
 P="psql -q -X -t -A -h 127.0.0.1 -U postgres -d $DB -v ON_ERROR_STOP=1"
 EXP=e0000000-0000-4000-8000-000000000001; LIVE=e0000000-0000-4000-8000-000000000002
 I1=f0000000-0000-4000-8000-000000000001; I2=f0000000-0000-4000-8000-000000000002; ORPH=f0000000-0000-4000-8000-000000000003

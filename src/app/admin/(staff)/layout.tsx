@@ -1,36 +1,41 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { requireStaff } from "@/lib/server/admin";
 import { adminSignOut } from "../actions";
+import { AdminNav, type NavItem } from "../AdminNav";
 import styles from "../admin.module.css";
 
 export const metadata: Metadata = { title: "P.O.V.A admin", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
+/**
+ * Information architecture (routes unchanged; labels follow the operator's work):
+ * Overview · Products · Trusted References · Scan Reviews · Product Requests · Intelligence — then Settings · Activity Log.
+ */
 export default async function StaffLayout({ children }: { children: ReactNode }) {
   const staff = await requireStaff();
-  const links: [string, string, boolean][] = [
-    ["/admin", "Overview", true],
-    ["/admin/reviews", "Review queue", true],
-    ["/admin/catalogue", "Catalogue", true],
-    ["/admin/references", "References", true],
-    ["/admin/intelligence", "Counterfeit Intelligence", true],
-    ["/admin/requests", "Verification requests", true],
-    ["/admin/rules", "Verification rules", staff.isAdmin],
-    ["/admin/audit", "Audit log", staff.isAdmin]
+  const primary: NavItem[] = [
+    { href: "/admin", label: "Overview", match: ["/admin"] },
+    { href: "/admin/catalogue", label: "Products", match: ["/admin/catalogue", "/admin/variants"] },
+    { href: "/admin/references", label: "Trusted References", match: ["/admin/references"] },
+    { href: "/admin/reviews", label: "Scan Reviews", match: ["/admin/reviews"] },
+    { href: "/admin/requests", label: "Product Requests", match: ["/admin/requests"] },
+    { href: "/admin/intelligence", label: "Intelligence", match: ["/admin/intelligence"] }
   ];
+  const system: NavItem[] = staff.isAdmin
+    ? [{ href: "/admin/rules", label: "Settings", match: ["/admin/rules"] }, { href: "/admin/audit", label: "Activity Log", match: ["/admin/audit"] }]
+    : [];
   return (
     <div className={styles.shell}>
       <aside className={styles.side}>
-        <div className={styles.brand}><span className={styles.logo} aria-hidden />Admin</div>
-        {links.filter((l) => l[2]).map(([href, label]) => <Link key={href} href={href} className={styles.navLink}>{label}</Link>)}
+        <div className={styles.brand}><span className={styles.logo} aria-hidden />P.O.V.A <span className={styles.brandSub}>Admin</span></div>
+        <AdminNav primary={primary} system={system} />
         <div className={styles.who}>
-          <span data-testid="admin-who">{staff.email} · {staff.isAdmin ? "Admin" : "Reviewer"}</span>
+          <span data-testid="admin-who"><span className={styles.whoName}>{staff.email}</span><span className={styles.whoRole}>{staff.isAdmin ? "Admin" : "Reviewer"}</span></span>
           <form action={adminSignOut}><button className={styles.btnGhost}>Sign out</button></form>
         </div>
       </aside>
-      <main className={styles.main}>{children}</main>
+      <main className={styles.main} id="admin-main">{children}</main>
     </div>
   );
 }

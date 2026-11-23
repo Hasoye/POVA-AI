@@ -1,126 +1,292 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { UUID_RE } from "@/lib/server/http";
-import { addExpectedFeature, addIdentifier, createPackagingVersion, createReference, setVariantSupported, updatePackagingVersionState } from "../../../actions";
-import { ReviewControls } from "../../../ReviewControls";
+import { CATEGORY_LABEL, day, isTrustedSource, label, SOURCE_NOT_RECORDED, sourceText, productReadiness, referenceCompleteness, REFERENCE_STATUS, status, VERSION_STATE_LABEL } from "@/lib/admin/presentation";
+import { provenanceLabel, REFERENCE_VIEWS, uploadField } from "@/lib/references/intake";
+import { addExpectedFeature, addIdentifier, addReferencePhotos, addUpdatedVersion, createReference, setVariantSupported, updatePackagingVersionState, updateProduct } from "../../../actions";
+import { ProductNameFields } from "../../../ProductNameFields";
+import { imgUrl } from "../../../ui";
+import { StatusBadge, TechnicalDetails } from "../../../components";
 import { Flash, type SP } from "../../../Flash";
-import { Badge, fmt, imgUrl } from "../../../ui";
+import { PhotoSlot } from "../../../PhotoSlot";
+import { ReferenceFields } from "../../../ReferenceFields";
+import { ReferenceMedia, type RefAsset, type RefProvenance } from "../../../ReferenceMedia";
+import { ReviewControls } from "../../../ReviewControls";
+import { SubmitButton, UploadForm } from "../../../UploadForm";
 import styles from "../../../admin.module.css";
 
 const STATES = ["current", "previous_in_circulation", "retired", "pending_unknown"];
-const SOURCES = ["manufacturer", "manufacturer_security", "internal_verified", "official_brand", "authorized_distributor", "product_database", "social_media", "user_submission", "other"];
+const OPEN = new Set(["pending", "reviewed"]);
+type Version = { id: string; label: string; state: string; valid_from: Date | null; created_at: Date };
+type Ref = {
+  id: string; status: string; packaging_version_id: string; source_type: string; source_name: string; batch_lot: string | null; manufactured_on: Date | null;
+  expires_on: Date | null; verification_method: string | null; verified_at: Date | null; assets: RefAsset[]; provenance: RefProvenance[];
+};
 
-/** Variant workspace: packaging versions (PRD §16), identifiers, structured features (§17), references + provenance (§12, §15, §42). */
-export default async function VariantPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+/** The version shown as "current": the newest Current one, otherwise the newest version of any state. */
+function currentVersion(versions: Version[]): Version | undefined {
+  const byNewest = [...versions].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
+  return byNewest.find((v) => v.state === "current") ?? byNewest[0];
+}
+
+/** Open product (route /admin/variants/[id]): the product, its current packaging reference, then its packaging versions. */
+export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Awaited<SP> & { edit?: string }> }) {
   const { id } = await params;
   if (!UUID_RE.test(id)) notFound();
   const staff = await requireStaff();
   const d = await asUser(staff.userId, async (tx) => {
-    const [variant] = await tx<{ id: string; brand: string; product: string; name: string; net_content: string; is_supported: boolean; category: string }[]>`
-      select v.id, p.brand, p.name as product, v.name, v.net_content, v.is_supported, p.category::text as category
-      from public.product_variants v join public.products p on p.id = v.product_id where v.id = ${id}`;
+    const [variant] = await tx<{ brand: string; product: string; name: string; net_content: string; region: string | null; is_supported: boolean; category: string; manufacturer: string }[]>`
+      select p.brand, p.name as product, v.name, v.net_content, v.region, v.is_supported, p.category::text as category, m.name as manufacturer
+      from public.product_variants v join public.products p on p.id = v.product_id join public.manufacturers m on m.id = p.manufacturer_id where v.id = ${id}`;
     if (!variant) return null;
     return {
       variant,
-      versions: await tx<{ id: string; label: string; state: string; region: string | null; valid_from: Date | null; valid_to: Date | null; last_reviewed_at: Date | null }[]>`
-        select id, label, state::text as state, region, valid_from, valid_to, last_reviewed_at from public.packaging_versions where variant_id = ${id} order by valid_from desc nulls last`,
+      versions: await tx<Version[]>`
+        select id, label, state::text as state, valid_from, created_at from public.packaging_versions where variant_id = ${id} order by created_at desc`,
+      refs: await tx<Ref[]>`
+        select r.id, r.status::text as status, r.packaging_version_id, s.source_type::text as source_type, s.name as source_name, r.batch_lot, r.manufactured_on, r.expires_on,
+               r.verification_method, r.verified_at,
+               coalesce((select json_agg(json_build_object('path', a.storage_path, 'view', a.view) order by a.created_at) from public.reference_assets a where a.reference_id = r.id), '[]') as assets,
+               coalesce((select json_agg(json_build_object('path', e.storage_path, 'kind', e.kind) order by e.created_at) from public.reference_provenance_assets e where e.reference_id = r.id), '[]') as provenance
+        from public.genuine_references r join public.packaging_versions pv on pv.id = r.packaging_version_id join public.reference_sources s on s.id = r.source_id
+        where pv.variant_id = ${id} order by r.created_at desc`,
       identifiers: await tx<{ kind: string; value: string }[]>`select kind, value from public.product_identifiers where variant_id = ${id}`,
       features: await tx<{ feature_key: string; value: unknown; label: string | null }[]>`
-        select f.feature_key, f.value, pv.label from public.expected_features f left join public.packaging_versions pv on pv.id = f.packaging_version_id where f.variant_id = ${id} order by f.feature_key`,
-      refs: await tx<{ id: string; status: string; version: string; source_type: string; source_name: string; url: string | null; acquisition_method: string | null; acquired_at: Date | null; verification_method: string | null; verified_at: Date | null; created_at: Date; assets: string[] }[]>`
-        select r.id, r.status::text as status, pv.label as version, s.source_type::text as source_type, s.name as source_name, s.url, r.acquisition_method, r.acquired_at,
-               r.verification_method, r.verified_at, r.created_at,
-               coalesce((select array_agg(a.storage_path order by a.created_at) from public.reference_assets a where a.reference_id = r.id), '{}') as assets
-        from public.genuine_references r join public.packaging_versions pv on pv.id = r.packaging_version_id join public.reference_sources s on s.id = r.source_id
-        where pv.variant_id = ${id} order by r.created_at desc`
+        select f.feature_key, f.value, pv.label from public.expected_features f left join public.packaging_versions pv on pv.id = f.packaging_version_id where f.variant_id = ${id} order by f.feature_key`
     };
   });
   if (!d) notFound();
   const sp = await searchParams;
   const back = `/admin/variants/${id}`;
+  const editing = staff.isAdmin && sp.edit === "1";
+  const v = d.variant;
+
+  const openRefs = d.refs.filter((r) => OPEN.has(r.status));
+  const ready = productReadiness({
+    isSupported: v.is_supported, versions: d.versions.length, trustedRefs: d.refs.filter((r) => r.status === "verified").length,
+    openRefs: openRefs.length, incompleteOpenRefs: openRefs.filter((r) => !referenceCompleteness(r.assets.map((a) => a.view)).complete).length
+  });
+  const current = currentVersion(d.versions);
+  const currentRefs = current ? d.refs.filter((r) => r.packaging_version_id === current.id && (OPEN.has(r.status) || r.status === "verified")) : [];
+  const refsByVersion = (vid: string) => d.refs.filter((r) => r.packaging_version_id === vid);
+
   return (
     <>
-      <h1 className={styles.h1}>{d.variant.brand} {d.variant.product} · {d.variant.name} · {d.variant.net_content}</h1>
+      <p className={styles.muted}><Link href="/admin/catalogue" className={styles.textLink}>← Products</Link></p>
+      <header className={styles.productHead}>
+        <div>
+          <h1 className={styles.h1}>{v.brand} {v.product}</h1>
+          <p className={styles.intro}>{v.name === "Standard" ? v.net_content : `${v.name} · ${v.net_content}`} · {v.manufacturer}{v.region ? ` · ${v.region}` : ""} · {label(CATEGORY_LABEL, v.category)}</p>
+        </div>
+        <div className={styles.inline}>
+          <StatusBadge label={ready.label} tone={ready.tone} testId="product-status" />
+          {staff.isAdmin && (
+            <form action={setVariantSupported}><input type="hidden" name="id" value={id} /><input type="hidden" name="supported" value={String(!v.is_supported)} />
+              <button className={styles.btnGhost} data-testid="toggle-scanning">{v.is_supported ? "Disable scanning" : "Enable scanning"}</button></form>
+          )}
+          {staff.isAdmin && !editing && <Link href={`${back}?edit=1`} className={styles.btn} data-testid="edit-product">Edit product</Link>}
+        </div>
+      </header>
       <Flash sp={sp} />
-      <div className={styles.inline}>
-        {d.variant.is_supported ? <Badge v="verified" /> : <span className={styles.badge}>not supported for scanning</span>}
-        <span className={styles.badge}>{d.variant.category}</span>
-        {staff.isAdmin && <form action={setVariantSupported}><input type="hidden" name="id" value={id} /><input type="hidden" name="supported" value={String(!d.variant.is_supported)} /><button className={styles.btnGhost}>{d.variant.is_supported ? "Stop supporting" : "Mark supported"}</button></form>}
-      </div>
 
-      <section className={styles.panel}>
-        <h2 className={styles.h2}>Packaging versions</h2>
-        <p className={styles.muted}>A legitimate redesign or an older version still in circulation must never be flagged as counterfeit.</p>
-        <table className={styles.table}><thead><tr><th>Label</th><th>State</th><th>Region</th><th>Valid</th><th>Last reviewed</th><th /></tr></thead>
-          <tbody>{d.versions.map((v) => (
-            <tr key={v.id}><td>{v.label}</td><td><Badge v={v.state} /></td><td>{v.region ?? "—"}</td>
-              <td>{v.valid_from ? new Date(v.valid_from).toISOString().slice(0, 10) : "?"} → {v.valid_to ? new Date(v.valid_to).toISOString().slice(0, 10) : "now"}</td><td>{fmt(v.last_reviewed_at)}</td>
-              <td>{staff.isAdmin && <form action={updatePackagingVersionState} className={styles.inline}><input type="hidden" name="id" value={v.id} /><input type="hidden" name="variantId" value={id} />
-                <select name="state" defaultValue={v.state} className={styles.select}>{STATES.map((s) => <option key={s}>{s}</option>)}</select><button className={styles.btnGhost}>Update</button></form>}</td></tr>))}</tbody></table>
+      {editing && <EditProduct variantId={id} v={v} r={currentRefs[0]} />}
+
+      <section className={styles.panel} aria-label="Current packaging reference" data-testid="current-reference">
+        <div className={styles.sectionHead}>
+          <div>
+            <h2 className={styles.h2}>Current packaging reference</h2>
+            {current && <p className={styles.muted}>{current.label} · {label(VERSION_STATE_LABEL, current.state)}</p>}
+          </div>
+        </div>
+        {!current && <p className={styles.muted}>No packaging yet.</p>}
+        {current && currentRefs.length === 0 && (
+          <details className={styles.continue} open>
+            <summary className={styles.btnGhost}>Add reference photos</summary>
+            <UploadForm action={createReference} className={styles.simpleForm} testId="reference-intake">
+              <input type="hidden" name="variantId" value={id} /><input type="hidden" name="packagingVersionId" value={current.id} />
+              <input type="hidden" name="region" value={v.region ?? ""} />
+              <ReferenceFields />
+              <div className={styles.formFoot}><SubmitButton className={styles.btn} testId="ref-add">Save reference</SubmitButton><span className={styles.hint}>Saved as Pending until you verify it.</span></div>
+            </UploadForm>
+          </details>
+        )}
+        <ul className={styles.refList}>
+          {currentRefs.map((r) => <ReferenceCard key={r.id} r={r} back={back} />)}
+        </ul>
+      </section>
+
+      <section className={styles.panel} aria-label="Packaging versions" data-testid="packaging-versions">
+        <div className={styles.sectionHead}>
+          <div>
+            <h2 className={styles.h2}>Packaging versions</h2>
+          </div>
+        </div>
+        {d.versions.length > 0 && (
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead><tr><th>Version</th><th>Status</th><th>Since</th><th>Trusted reference</th>{staff.isAdmin && <th><span className={styles.srOnly}>Change status</span></th>}</tr></thead>
+              <tbody>
+                {d.versions.map((pv) => {
+                  const refs = refsByVersion(pv.id);
+                  const trusted = refs.some((r) => r.status === "verified");
+                  return (
+                    <tr key={pv.id} data-testid="version-row">
+                      <td data-label="Version">{pv.label}</td>
+                      <td data-label="Status"><StatusBadge label={label(VERSION_STATE_LABEL, pv.state)} tone={pv.state === "current" ? "good" : pv.state === "previous_in_circulation" ? "info" : "neutral"} /></td>
+                      <td data-label="Since">{pv.valid_from ? day(pv.valid_from) : day(pv.created_at)}</td>
+                      <td data-label="Trusted reference">{trusted ? "Yes" : refs.some((r) => OPEN.has(r.status)) ? "Pending" : "None"}</td>
+                      {staff.isAdmin && (
+                        <td className={styles.cellAction}>
+                          <form action={updatePackagingVersionState} className={styles.inline}><input type="hidden" name="id" value={pv.id} /><input type="hidden" name="variantId" value={id} />
+                            <select name="state" defaultValue={pv.state} className={styles.select} aria-label={`Status of ${pv.label}`}>{STATES.map((s) => <option key={s} value={s}>{label(VERSION_STATE_LABEL, s)}</option>)}</select>
+                            <button className={styles.btnGhost}>Update</button></form>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
         {staff.isAdmin && (
-          <form action={createPackagingVersion} className={styles.form} style={{ marginTop: 16 }}>
-            <input type="hidden" name="variantId" value={id} />
-            <label className={styles.field}>Label<input name="label" className={styles.input} required placeholder="2027 design" /></label>
-            <label className={styles.field}>State<select name="state" className={styles.select}>{STATES.map((s) => <option key={s}>{s}</option>)}</select></label>
-            <label className={styles.field}>Region<input name="region" className={styles.input} placeholder="NG" /></label>
-            <label className={styles.field}>Valid from<input name="validFrom" type="date" className={styles.input} /></label>
-            <label className={styles.field}>Valid to<input name="validTo" type="date" className={styles.input} /></label>
-            <button className={styles.btn}>Add version</button>
-          </form>
+          <details className={styles.addFlow} data-testid="add-version">
+            <summary className={styles.btn}>{d.versions.length ? "+ Add updated version" : "+ Add packaging"}</summary>
+            <UploadForm action={addUpdatedVersion} className={styles.simpleForm} testId="add-version-form">
+              <input type="hidden" name="variantId" value={id} />
+              <fieldset className={styles.formBlock}>
+                <legend>Version</legend>
+                <div className={styles.form}>
+                  <label className={styles.field}>Version name<input name="versionLabel" className={styles.input} required maxLength={120} placeholder={d.versions.length ? "2027 redesign" : "Current design"} data-testid="upd-version-label" /></label>
+                  <label className={styles.field}>In shops since · optional<input name="validFrom" type="date" className={styles.input} /></label>
+                </div>
+                {d.versions.length > 0 && <p className={styles.hint}>The current version stays recognised as previous packaging.</p>}
+              </fieldset>
+              <ReferenceFields idPrefix="upd-" />
+              <div className={styles.formFoot}><SubmitButton className={styles.btn} testId="upd-save">Save version</SubmitButton><span className={styles.hint}>Saved as Pending until you verify it.</span></div>
+            </UploadForm>
+          </details>
         )}
       </section>
 
-      <section className={styles.panel}>
-        <h2 className={styles.h2}>Trusted genuine references</h2>
-        <p className={styles.muted}>New references start as Pending. Only a reviewer can verify one, and social-media or user images can&rsquo;t be verified under that source: re-record them as internally verified after physical verification.</p>
-        <table className={styles.table}><thead><tr><th>Images</th><th>Version</th><th>Source (tier)</th><th>Provenance</th><th>Status</th><th>Review</th></tr></thead>
-          <tbody>{d.refs.map((r) => (
-            <tr key={r.id} data-testid="reference-row">
-              <td><div className={styles.thumbs}>{r.assets.map((a) => <img key={a} src={imgUrl("reference-assets", a)} alt="Reference" />)}</div></td>
-              <td>{r.version}</td><td>{r.source_type}<br /><span className={styles.muted}>{r.source_name}</span></td>
-              <td className={styles.muted}>{r.acquisition_method ?? "—"}{r.acquired_at ? ` · acquired ${new Date(r.acquired_at).toISOString().slice(0, 10)}` : ""}{r.url ? <><br />{r.url}</> : null}{r.verification_method ? <><br />Verified: {r.verification_method} ({fmt(r.verified_at)})</> : null}</td>
-              <td><Badge v={r.status} /></td>
-              <td><ReviewControls id={r.id} back={back} status={r.status} /></td>
-            </tr>))}</tbody></table>
-        <h2 className={styles.h2} style={{ marginTop: 20 }}>Add reference</h2>
-        <form action={createReference} className={styles.form} encType="multipart/form-data">
-          <input type="hidden" name="variantId" value={id} />
-          <label className={styles.field}>Packaging version<select name="packagingVersionId" className={styles.select} required>{d.versions.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
-          <label className={styles.field}>Source type<select name="sourceType" className={styles.select}>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></label>
-          <label className={styles.field}>Source name<input name="sourceName" className={styles.input} required placeholder="Who supplied it" data-testid="ref-source-name" /></label>
-          <label className={styles.field}>Source URL<input name="sourceUrl" type="url" className={styles.input} /></label>
-          <label className={styles.field}>Acquisition method<input name="acquisitionMethod" className={styles.input} placeholder="Bought from authorised distributor, Ikeja" /></label>
-          <label className={styles.field}>Acquired on<input name="acquiredAt" type="date" className={styles.input} /></label>
-          <label className={styles.field}>Region<input name="region" className={styles.input} /></label>
-          <label className={styles.field}>Images<input name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple className={styles.input} data-testid="ref-images" /></label>
-          <label className={styles.field}>Notes<input name="notes" className={styles.input} /></label>
-          <button className={styles.btn} data-testid="ref-add">Add reference</button>
-        </form>
-      </section>
-
-      <section className={styles.panel}>
-        <h2 className={styles.h2}>Identifiers & structured features</h2>
-        <p className={styles.muted}>{d.identifiers.map((i) => `${i.kind.toUpperCase()} ${i.value}`).join(" · ") || "No identifiers yet."}</p>
+      <TechnicalDetails summary="Barcode numbers and expected features">
+        <p className={styles.muted}>{d.identifiers.map((i) => `${i.kind.toUpperCase()} ${i.value}`).join(" · ") || "No barcode numbers yet."}</p>
         {staff.isAdmin && (
-          <form action={addIdentifier} className={styles.form} style={{ marginTop: 10 }}>
+          <form action={addIdentifier} className={styles.form}>
             <input type="hidden" name="variantId" value={id} />
-            <label className={styles.field}>Kind<select name="kind" className={styles.select}>{["gtin", "ean13", "ean8", "upc", "other"].map((k) => <option key={k}>{k}</option>)}</select></label>
+            <label className={styles.field}>Kind<select name="kind" className={styles.select}>{["gtin", "ean13", "ean8", "upc", "other"].map((k) => <option key={k} value={k}>{k.toUpperCase()}</option>)}</select></label>
             <label className={styles.field}>Value<input name="value" className={styles.input} required /></label>
-            <button className={styles.btn}>Add identifier</button>
+            <button className={styles.btnGhost}>Add barcode number</button>
           </form>
         )}
-        <table className={styles.table} style={{ marginTop: 16 }}><thead><tr><th>Feature</th><th>Applies to</th><th>Expected value</th></tr></thead>
-          <tbody>{d.features.map((f, i) => <tr key={i}><td>{f.feature_key}</td><td>{f.label ?? "All versions"}</td><td className={styles.muted}>{JSON.stringify(f.value)}</td></tr>)}</tbody></table>
-        <form action={addExpectedFeature} className={styles.form} style={{ marginTop: 10 }}>
+        {d.features.length > 0 && (
+          <table className={styles.table}><thead><tr><th>Feature</th><th>Applies to</th><th>Expected value</th></tr></thead>
+            <tbody>{d.features.map((f, i) => <tr key={i}><td>{f.feature_key}</td><td>{f.label ?? "All versions"}</td><td className={styles.muted}>{JSON.stringify(f.value)}</td></tr>)}</tbody></table>
+        )}
+        <form action={addExpectedFeature} className={styles.form}>
           <input type="hidden" name="variantId" value={id} />
           <label className={styles.field}>Feature key<input name="key" className={styles.input} required placeholder="manufacturer_address" pattern="[a-z_]{2,48}" /></label>
-          <label className={styles.field}>Applies to<select name="packagingVersionId" className={styles.select}><option value="">All versions</option>{d.versions.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+          <label className={styles.field}>Applies to<select name="packagingVersionId" className={styles.select}><option value="">All versions</option>{d.versions.map((pv) => <option key={pv.id} value={pv.id}>{pv.label}</option>)}</select></label>
           <label className={styles.field}>Value (text or JSON)<input name="value" className={styles.input} required /></label>
-          <button className={styles.btn}>Add feature</button>
+          <button className={styles.btnGhost}>Add feature</button>
         </form>
-      </section>
+      </TechnicalDetails>
     </>
   );
 }
 
+/** One reference: labelled photos, batch / expiry, source, proof-of-purchase status, verification status and actions. */
+function ReferenceCard({ r, back }: { r: Ref; back: string }) {
+  const comp = referenceCompleteness(r.assets.map((a) => a.view));
+  const open = OPEN.has(r.status);
+  const have = new Set(r.assets.map((a) => a.view));
+  const missing = REFERENCE_VIEWS.filter((x) => !have.has(x.view));
+  const missingRequired = missing.filter((x) => x.required);
+  return (
+    <li className={styles.refCard} data-testid="reference-row">
+      <div className={styles.cardHead}>
+        <StatusBadge {...status(REFERENCE_STATUS, r.status)} testId="reference-status" />
+        <span className={styles.hint}>{comp.captured} of {comp.total} photos</span>
+      </div>
+      <ReferenceMedia assets={r.assets} provenance={r.provenance} />
+      <dl className={styles.facts}>
+        <div><dt>Batch / lot</dt><dd data-testid="reference-batch">{r.batch_lot ?? "—"}</dd></div>
+        <div><dt>Expiry</dt><dd>{r.expires_on ? day(r.expires_on) : "—"}{r.manufactured_on ? ` · made ${day(r.manufactured_on)}` : ""}</dd></div>
+        <div><dt>Source</dt><dd>{sourceText(r.source_name, r.source_type)}</dd></div>
+        <div><dt>Proof of purchase</dt><dd>{r.provenance.length ? `On file · ${r.provenance.map((p) => provenanceLabel(p.kind)).join(", ")}` : "None"}</dd></div>
+        {r.verification_method && <div><dt>Verified</dt><dd>{r.verification_method}{r.verified_at ? ` · ${day(r.verified_at)}` : ""}</dd></div>}
+      </dl>
+      {open && missingRequired.length > 0 && <p className={styles.warnText} data-testid="missing-required">Missing required: {missingRequired.map((x) => x.label).join(", ")}</p>}
+      {open && missing.length > 0 && (
+        <details className={styles.continue} open={missingRequired.length > 0}>
+          <summary className={styles.btnGhost}>{missingRequired.length ? "Continue reference" : "Add optional photos"}</summary>
+          <UploadForm action={addReferencePhotos} className={styles.formStack} testId="continue-form">
+            <input type="hidden" name="id" value={r.id} /><input type="hidden" name="back" value={back} />
+            <div className={styles.slots}>
+              {missing.map((x) => (
+                <PhotoSlot key={x.view} field={uploadField(x.view)} use="reference" view={x.view} label={x.label} hint={x.required ? "Needed to verify" : undefined} testId={`continue-photo-${x.view}`} />
+              ))}
+            </div>
+            <SubmitButton className={styles.btn} testId="continue-save">Add photos</SubmitButton>
+          </UploadForm>
+        </details>
+      )}
+      {open && (
+        <div className={styles.cardFoot}>
+          <ReviewControls id={r.id} back={back} status={r.status} missingRequired={comp.missingRequired} sourceTrusted={isTrustedSource(r.source_type)} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+const isoDay = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+
+/** Edit product: the Add product form, prefilled. Photos already attached are kept unless replaced in their slot. */
+function EditProduct({ variantId, v, r }: {
+  variantId: string;
+  v: { brand: string; product: string; net_content: string; region: string | null; category: string; manufacturer: string };
+  r?: Ref;
+}) {
+  const photos: Record<string, string> = {};
+  for (const a of r?.assets ?? []) if (a.view && !photos[a.view]) photos[a.view] = imgUrl("reference-assets", a.path);
+  const proof = r?.provenance[0] ? imgUrl("reference-provenance", r.provenance[0].path) : null;
+  const notRecorded = r?.source_type === "other" && r.source_name === SOURCE_NOT_RECORDED;
+  return (
+    <section className={styles.panel} aria-label="Edit product" data-testid="edit-product-form">
+      <div className={styles.sectionHead}><h2 className={styles.h2}>Edit product</h2></div>
+      <UploadForm action={updateProduct} className={styles.formStack} testId="edit-form">
+        <input type="hidden" name="variantId" value={variantId} />
+        {r && <input type="hidden" name="refId" value={r.id} />}
+        <fieldset className={styles.formBlock}>
+          <legend>Product</legend>
+          <div className={styles.form}>
+            <ProductNameFields defaultName={`${v.brand} ${v.product} ${v.net_content}`} defaultBrand={v.brand} defaultSize={v.net_content} />
+            <label className={styles.field}>Category
+              <select name="category" className={styles.select} required defaultValue={v.category} data-testid="edit-category">
+                {Object.keys(CATEGORY_LABEL).map((c) => <option key={c} value={c}>{label(CATEGORY_LABEL, c)}</option>)}
+              </select></label>
+            <label className={styles.field}>Manufacturer
+              <input name="manufacturer" type="text" className={styles.input} required minLength={2} maxLength={160} autoComplete="off" placeholder="Enter manufacturer" defaultValue={v.manufacturer} data-testid="edit-manufacturer" /></label>
+            <label className={styles.field}>Market · optional<input name="market" className={styles.input} maxLength={60} defaultValue={v.region ?? ""} data-testid="edit-market" /></label>
+          </div>
+        </fieldset>
+        {r && (
+          <>
+            {r.status === "verified" && <p className={styles.hint}>Photo or source changes create a new reference to verify.</p>}
+            <ReferenceFields idPrefix="edit-" defaults={{
+              batchLot: r.batch_lot, manufacturedOn: isoDay(r.manufactured_on), expiresOn: isoDay(r.expires_on),
+              sourceName: notRecorded ? "" : r.source_name, sourceType: notRecorded ? "" : r.source_type, photos, proof
+            }} />
+          </>
+        )}
+        <div className={styles.formFoot}>
+          <SubmitButton className={styles.btn} testId="edit-save">Save changes</SubmitButton>
+          <Link href={`/admin/variants/${variantId}`} className={styles.textLink} data-testid="edit-cancel">Cancel</Link>
+        </div>
+      </UploadForm>
+    </section>
+  );
+}

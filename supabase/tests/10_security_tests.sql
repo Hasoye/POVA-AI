@@ -245,6 +245,60 @@ set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000b';
 select t.ok(t.count($$select * from public.product_verification_request_images$$) = 1, 'staff can see request images for review');
 reset role;
 
+-- ---------------------------------------------------------------- structured reference intake (migration 20261123000009)
+set role service_role;
+insert into public.reference_sources (id, source_type, name) values
+  ('5b000000-0000-4000-8000-000000000001', 'internal_verified', 'P.O.V.A purchase, Ikeja'),
+  ('5b000000-0000-4000-8000-000000000002', 'user_submission', 'Product Not Found photo');
+reset role;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000b';
+-- New references default to pending; two batches coexist under one packaging version.
+insert into public.genuine_references (id, packaging_version_id, source_id, uploaded_by, batch_lot, manufactured_on, expires_on) values
+  ('6b000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000001', '5b000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-00000000000b', 'B-001', '2026-01-10', '2027-01-10'),
+  ('6b000000-0000-4000-8000-000000000002', '40000000-0000-4000-8000-000000000001', '5b000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-00000000000b', 'B-002', null, null);
+select t.ok((select count(*) from public.genuine_references where id in ('6b000000-0000-4000-8000-000000000001','6b000000-0000-4000-8000-000000000002') and status = 'pending') = 2, 'new references start pending');
+select t.ok((select count(distinct batch_lot) from public.genuine_references where packaging_version_id = '40000000-0000-4000-8000-000000000001' and batch_lot is not null) = 2, 'references from different batches coexist under one packaging version');
+select t.throws($$insert into public.genuine_references (packaging_version_id, source_id, uploaded_by, manufactured_on, expires_on) values ('40000000-0000-4000-8000-000000000001', '5b000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-00000000000b', '2027-01-01', '2026-01-01')$$, 'expiry cannot be before manufacture');
+-- Every photo carries a known view; unknown roles (e.g. a receipt) are refused in reference_assets.
+insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values
+  ('6b000000-0000-4000-8000-000000000001', '6b000000-0000-4000-8000-000000000001/f.jpg', 'front', 'image/jpeg', 100),
+  ('6b000000-0000-4000-8000-000000000001', '6b000000-0000-4000-8000-000000000001/b.jpg', 'batch_expiry', 'image/jpeg', 100);
+select t.throws($$insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values ('6b000000-0000-4000-8000-000000000001', 'x/r.jpg', 'receipt', 'image/jpeg', 100)$$, 'a receipt cannot be stored as a reference photo view');
+-- Provenance evidence lives in its own table, recorded against the uploader.
+insert into public.reference_provenance_assets (reference_id, kind, storage_path, mime_type, bytes, uploaded_by) values
+  ('6b000000-0000-4000-8000-000000000001', 'receipt', '6b000000-0000-4000-8000-000000000001/receipt.jpg', 'image/jpeg', 100, '00000000-0000-4000-8000-00000000000b');
+select t.throws($$insert into public.reference_provenance_assets (reference_id, kind, storage_path, mime_type, bytes, uploaded_by) values ('6b000000-0000-4000-8000-000000000001', 'receipt', 'x/y.jpg', 'image/jpeg', 100, '00000000-0000-4000-8000-00000000000a')$$, 'provenance must be recorded against the actual uploader');
+select t.throws($$insert into public.reference_provenance_assets (reference_id, kind, storage_path, mime_type, bytes, uploaded_by) values ('6b000000-0000-4000-8000-000000000001', 'selfie', 'x/z.jpg', 'image/jpeg', 100, '00000000-0000-4000-8000-00000000000b')$$, 'provenance kind is restricted');
+select t.ok(t.count($$select * from public.reference_assets where reference_id = '6b000000-0000-4000-8000-000000000001' and storage_path like '%receipt%'$$) = 0, 'provenance never appears among reference photos');
+-- One-staff MVP: the uploader may verify their own reference; the verifier is recorded.
+update public.genuine_references set status = 'verified', verified_by = '00000000-0000-4000-8000-00000000000b', verification_method = 'Bought sealed; inspected' where id = '6b000000-0000-4000-8000-000000000001';
+select t.ok((select status = 'verified' and uploaded_by = verified_by and verified_at is not null from public.genuine_references where id = '6b000000-0000-4000-8000-000000000001'), 'staff can verify a reference they uploaded (one-staff MVP)');
+select t.ok(exists (select 1 from public.reference_reviews where reference_id = '6b000000-0000-4000-8000-000000000001' and to_status = 'verified' and reviewer_id = '00000000-0000-4000-8000-00000000000b'), 'self-verification is still recorded in the review history');
+-- Rejected references never count as trusted (same filter as the comparison query: status = verified).
+update public.genuine_references set status = 'rejected' where id = '6b000000-0000-4000-8000-000000000002';
+select t.ok(t.count($$select 1 from public.genuine_references r join public.packaging_versions pv on pv.id = r.packaging_version_id where r.status = 'verified' and r.id = '6b000000-0000-4000-8000-000000000002'$$) = 0, 'a rejected reference is never treated as verified');
+-- User-submitted images are leads only: they cannot be verified as trusted references.
+insert into public.genuine_references (id, packaging_version_id, source_id, uploaded_by) values
+  ('6b000000-0000-4000-8000-000000000003', '40000000-0000-4000-8000-000000000001', '5b000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-00000000000b');
+select t.throws($$update public.genuine_references set status = 'verified', verified_by = '00000000-0000-4000-8000-00000000000b', verification_method = 'looked fine' where id = '6b000000-0000-4000-8000-000000000003'$$, 'a user-submitted photo cannot become a trusted reference');
+reset role;
+-- A redesign is a new packaging version; the older version is untouched.
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000a';
+insert into public.packaging_versions (id, variant_id, label, state, valid_from) values
+  ('4b000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', '2027 design', 'current', '2027-01-01');
+select t.ok((select label = '2026 design' from public.packaging_versions where id = '40000000-0000-4000-8000-000000000001'), 'adding a redesign does not overwrite the older packaging version');
+select t.ok((select count(*) from public.genuine_references where packaging_version_id = '40000000-0000-4000-8000-000000000001' and id = '6b000000-0000-4000-8000-000000000001') = 1, 'references stay attached to their original packaging version');
+-- Provenance is staff-only and never public.
+set request.jwt.claim.sub = '00000000-0000-4000-8000-000000000002';
+select t.ok(t.count($$select * from public.reference_provenance_assets$$) = 0, 'non-staff users cannot see provenance evidence');
+select t.throws($$insert into public.reference_provenance_assets (reference_id, kind, storage_path, mime_type, bytes, uploaded_by) values ('6b000000-0000-4000-8000-000000000001', 'receipt', 'x/q.jpg', 'image/jpeg', 100, '00000000-0000-4000-8000-000000000002')$$, 'non-staff users cannot add provenance evidence');
+reset role;
+set role anon;
+select t.throws($$select * from public.reference_provenance_assets$$, 'anon cannot read provenance evidence');
+reset role;
+
 -- ---------------------------------------------------------------- account deletion cascades (privacy)
 delete from auth.users where id = '00000000-0000-4000-8000-000000000001';
 select t.ok(not exists (select 1 from public.user_product_reports where user_id = '00000000-0000-4000-8000-000000000001')
@@ -257,6 +311,148 @@ set role service_role;
 select t.throws($$insert into public.barcode_results (scan_id, value, entry, status) values ('71000000-0000-4000-8000-000000000001', '6151100000017', 'manual', 'unknown_barcode')$$, 'manually entered barcodes cannot be stored');
 select t.throws($$insert into public.barcode_results (scan_id, value, entry, status) values ('71000000-0000-4000-8000-000000000001', '6151100000017', 'detected', 'unknown_barcode')$$, 'a barcode must be tied to the photo it was read from');
 reset role;
+
+-- ---------------------------------------------------------------- safe product deletion (migration 20261123000010)
+-- Fixtures: two products with a reference and a photo each; one gets a customer scan (history).
+insert into public.manufacturers (id, name) values ('a8000000-0000-4000-8000-000000000001', 'Unused Maker');
+insert into public.products (id, manufacturer_id, brand, name, category) values
+  ('a9000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-000000000001', 'Unused', 'Lotion', 'cosmetics'),
+  ('a9000000-0000-4000-8000-000000000002', 'a8000000-0000-4000-8000-000000000001', 'Scanned', 'Lotion', 'cosmetics');
+insert into public.product_variants (id, product_id, name, net_content, packaging_type) values
+  ('aa000000-0000-4000-8000-000000000001', 'a9000000-0000-4000-8000-000000000001', 'Standard', '200 ml', 'other_unknown'),
+  ('aa000000-0000-4000-8000-000000000002', 'a9000000-0000-4000-8000-000000000002', 'Standard', '200 ml', 'other_unknown');
+insert into public.packaging_versions (id, variant_id, label, state) values
+  ('ab000000-0000-4000-8000-000000000001', 'aa000000-0000-4000-8000-000000000001', 'Current design', 'current'),
+  ('ab000000-0000-4000-8000-000000000002', 'aa000000-0000-4000-8000-000000000002', 'Current design', 'current');
+insert into public.reference_sources (id, source_type, name) values ('ac000000-0000-4000-8000-000000000001', 'internal_verified', 'Shop');
+insert into public.genuine_references (id, packaging_version_id, source_id, status) values
+  ('ad000000-0000-4000-8000-000000000001', 'ab000000-0000-4000-8000-000000000001', 'ac000000-0000-4000-8000-000000000001', 'pending'),
+  ('ad000000-0000-4000-8000-000000000002', 'ab000000-0000-4000-8000-000000000002', 'ac000000-0000-4000-8000-000000000001', 'pending');
+insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values
+  ('ad000000-0000-4000-8000-000000000001', 'ad000000-0000-4000-8000-000000000001/ae000000-0000-4000-8000-000000000001.jpg', 'front', 'image/jpeg', 10),
+  ('ad000000-0000-4000-8000-000000000002', 'ad000000-0000-4000-8000-000000000002/ae000000-0000-4000-8000-000000000002.jpg', 'front', 'image/jpeg', 10);
+insert into public.scans (id, user_id, variant_id, status) values
+  ('af000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'aa000000-0000-4000-8000-000000000002', 'completed');
+
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000b';
+select t.throws($$select * from public.delete_unused_product_variant('aa000000-0000-4000-8000-000000000001')$$, 'a reviewer cannot delete a product');
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000a';
+select t.throws($$select set_config('pova.unused_product_delete', 'on', true); delete from public.reference_assets where reference_id = 'ad000000-0000-4000-8000-000000000001'$$,
+  'even with the flag set, a client can never delete reference photos directly');
+select t.throws($$select * from public.delete_unused_product_variant('aa000000-0000-4000-8000-000000000002')$$, 'a product with customer scan history is never deleted');
+reset role;
+select t.ok((select count(*) from public.genuine_references where id = 'ad000000-0000-4000-8000-000000000002') = 1
+        and (select count(*) from public.scans where id = 'af000000-0000-4000-8000-000000000001') = 1, 'refused deletion changes nothing');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000a';
+select t.ok((select count(*) from public.delete_unused_product_variant('aa000000-0000-4000-8000-000000000001')) = 1, 'an admin deletes an unused product; its stored photo is returned for removal');
+reset role;
+select t.ok(not exists (select 1 from public.product_variants where id = 'aa000000-0000-4000-8000-000000000001')
+        and not exists (select 1 from public.genuine_references where id = 'ad000000-0000-4000-8000-000000000001')
+        and not exists (select 1 from public.reference_assets where reference_id = 'ad000000-0000-4000-8000-000000000001')
+        and not exists (select 1 from public.products where id = 'a9000000-0000-4000-8000-000000000001'),
+        'its setup (variant, packaging, reference, photos, product) is gone');
+select t.ok(exists (select 1 from public.manufacturers where id = 'a8000000-0000-4000-8000-000000000001'), 'a manufacturer still used by another product is kept');
+select t.ok(exists (select 1 from public.audit_logs where object_type = 'genuine_references' and action = 'delete' and object_id = 'ad000000-0000-4000-8000-000000000001'),
+        'the deletion is recorded in the audit log');
+select t.throws($$delete from public.reference_assets where reference_id = 'ad000000-0000-4000-8000-000000000002'$$, 'outside the function, reference photos stay protected');
+
+-- ---------------------------------------------------------------- audit log immutability incl. TRUNCATE (migration 20261123000011)
+select t.ok(not has_table_privilege(r, 'public.audit_logs', 'TRUNCATE'), r || ' has no TRUNCATE on audit_logs')
+  from unnest(array['anon','authenticated','service_role']) r;
+select t.ok(not exists (select 1 from information_schema.role_table_grants where table_schema = 'public' and table_name = 'audit_logs'
+                        and privilege_type = 'TRUNCATE' and grantee not in ('postgres')), 'only the table owner keeps TRUNCATE (not PUBLIC or any app role)');
+select count(*) as audit_before from public.audit_logs \gset
+set role anon;
+select t.throws($$truncate public.audit_logs$$, 'anon cannot truncate the audit log');
+reset role;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000a'; -- even an admin
+select t.throws($$truncate public.audit_logs$$, 'authenticated (admin) cannot truncate the audit log');
+-- No DELETE/UPDATE policy: the statements match no rows for app users (and the triggers would refuse them anyway).
+delete from public.audit_logs;
+update public.audit_logs set action = 'x';
+select t.ok((select count(*) from public.audit_logs) = :audit_before and not exists (select 1 from public.audit_logs where action = 'x'),
+            'authenticated (admin) still cannot delete or update audit rows');
+select t.throws($$insert into public.audit_logs (action, object_type) values ('insert', 'forged')$$, 'authenticated cannot write audit rows directly');
+-- normal audited activity still lands in the audit log (via the audit trigger)
+insert into public.manufacturers (id, name) values ('ba000000-0000-4000-8000-000000000001', 'Audit Truncate Check');
+select t.ok(exists (select 1 from public.audit_logs where object_type = 'manufacturers' and object_id = 'ba000000-0000-4000-8000-000000000001'
+                    and action = 'insert' and actor_id = '00000000-0000-4000-8000-00000000000a'), 'admin activity is still audited with its actor');
+reset role;
+set role service_role;
+select t.throws($$truncate public.audit_logs$$, 'service role cannot truncate the audit log');
+select t.throws($$delete from public.audit_logs$$, 'service role still cannot delete audit rows');
+select t.throws($$update public.audit_logs set action = 'x'$$, 'service role still cannot update audit rows');
+select t.throws($$truncate public.audit_logs cascade$$, 'TRUNCATE ... CASCADE is refused too');
+reset role;
+select t.ok((select count(*) from public.audit_logs) = :audit_before + 1, 'refused attempts changed nothing (only the new audited action was added)');
+
+-- ---------------------------------------------------------------- history tables: no TRUNCATE; audit rows only via the trigger (migration 20261123000012)
+select t.ok(not has_table_privilege(r, tbl, 'TRUNCATE'), r || ' has no TRUNCATE on ' || tbl)
+  from unnest(array['anon','authenticated','service_role']) r,
+       unnest(array['public.verification_results','public.review_decisions','public.verification_rule_versions','public.genuine_references',
+                    'public.reference_assets','public.reference_provenance_assets','public.reference_reviews','public.counterfeit_patterns','public.audit_logs']) tbl;
+-- Every table that refuses DELETE (forbid_delete trigger) is also protected from TRUNCATE by every non-owner role.
+select t.ok(not exists (
+  select 1 from pg_trigger tg join pg_class c on c.oid = tg.tgrelid join pg_proc p on p.oid = tg.tgfoid
+    join information_schema.role_table_grants g on g.table_schema = 'public' and g.table_name = c.relname
+   where c.relnamespace = 'public'::regnamespace and p.proname = 'forbid_delete' and g.privilege_type = 'TRUNCATE' and g.grantee <> 'postgres'),
+  'no undeletable table can be truncated by PUBLIC or any application role');
+select t.ok(not has_table_privilege(r, 'public.audit_logs', 'INSERT'), r || ' cannot insert audit rows directly')
+  from unnest(array['anon','authenticated','service_role']) r;
+-- mutable operational tables keep their normal grants (only the history tables changed)
+select t.ok(has_table_privilege('authenticated', 'public.products', 'TRUNCATE') and has_table_privilege('service_role', 'public.scans', 'INSERT'),
+            'ordinary tables are unchanged');
+
+insert into public.scans (id, user_id, status) values ('bb000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'capturing');
+insert into public.admin_reviews (id, subject_type, subject_id) values ('bb000000-0000-4000-8000-0000000000a1', 'scan', 'bb000000-0000-4000-8000-000000000001');
+select count(*) as audit_before2 from public.audit_logs \gset
+set role anon;
+select t.throws(format('truncate %s', tbl), 'anon cannot truncate ' || tbl)
+  from unnest(array['public.verification_results','public.review_decisions','public.verification_rule_versions','public.genuine_references',
+                    'public.reference_assets','public.reference_provenance_assets','public.reference_reviews','public.counterfeit_patterns']) tbl;
+reset role;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-4000-8000-00000000000a';
+select t.throws(format('truncate %s', tbl), 'authenticated (admin) cannot truncate ' || tbl)
+  from unnest(array['public.verification_results','public.review_decisions','public.verification_rule_versions','public.genuine_references',
+                    'public.reference_assets','public.reference_provenance_assets','public.reference_reviews','public.counterfeit_patterns']) tbl;
+select t.throws($$truncate public.scans cascade$$, 'truncating a parent table cannot cascade into verification results');
+-- the intended staff path still records a review decision (and it is audited)
+insert into public.review_decisions (id, review_id, decided_by, decision, notes)
+  values ('bb000000-0000-4000-8000-0000000000d1', 'bb000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-00000000000a', 'actioned', 'checked');
+select t.ok(exists (select 1 from public.review_decisions where id = 'bb000000-0000-4000-8000-0000000000d1'), 'staff can still record a review decision');
+select t.ok(exists (select 1 from public.audit_logs where object_type = 'review_decisions' and object_id = 'bb000000-0000-4000-8000-0000000000d1'
+                    and actor_id = '00000000-0000-4000-8000-00000000000a'), 'the review decision is audited with its actor');
+update public.review_decisions set notes = 'x' where id = 'bb000000-0000-4000-8000-0000000000d1'; -- no update policy: matches nothing
+delete from public.review_decisions where id = 'bb000000-0000-4000-8000-0000000000d1';               -- no delete policy: matches nothing
+select t.ok((select notes from public.review_decisions where id = 'bb000000-0000-4000-8000-0000000000d1') = 'checked', 'staff cannot edit or delete a review decision');
+reset role;
+set role service_role;
+reset request.jwt.claim.sub;
+select t.throws(format('truncate %s', tbl), 'service role cannot truncate ' || tbl)
+  from unnest(array['public.verification_results','public.review_decisions','public.verification_rule_versions','public.genuine_references',
+                    'public.reference_assets','public.reference_provenance_assets','public.reference_reviews','public.counterfeit_patterns']) tbl;
+-- the verification pipeline (server, service role) still writes its result
+insert into public.verification_results (id, scan_id, verdict, confidence, user_message, next_action, rule_version, initial_assessment, final_assessment, audit)
+  values ('bb000000-0000-4000-8000-0000000000e1', 'bb000000-0000-4000-8000-000000000001', 'strong_match', 'high', 'ok', 'none', '2026.11.1', 'strong_match', 'strong_match', '{}');
+select t.ok(exists (select 1 from public.verification_results where id = 'bb000000-0000-4000-8000-0000000000e1'), 'the pipeline can still write a verification result');
+select t.throws($$update public.verification_results set verdict = 'major_mismatch' where id = 'bb000000-0000-4000-8000-0000000000e1'$$, 'verification results stay immutable');
+select t.throws($$delete from public.verification_results where id = 'bb000000-0000-4000-8000-0000000000e1'$$, 'verification results cannot be deleted');
+select t.throws($$delete from public.review_decisions$$, 'review decisions cannot be deleted');
+select t.throws($$insert into public.audit_logs (action, object_type, object_id) values ('insert', 'scans', 'forged')$$, 'service role cannot fabricate an audit row');
+-- …while its audited changes are still recorded by the trigger
+insert into public.counterfeit_patterns (id, variant_id, title, description) values ('bb000000-0000-4000-8000-0000000000f1', '30000000-0000-4000-8000-000000000001', 'Audit path check', 'Pending review');
+select t.ok(exists (select 1 from public.audit_logs where object_type = 'counterfeit_patterns' and object_id = 'bb000000-0000-4000-8000-0000000000f1'),
+            'service-role changes are still audited (trigger writes as the table owner)');
+reset role;
+select t.ok((select count(*) from public.audit_logs) = :audit_before2 + 2
+            and not exists (select 1 from public.audit_logs where object_id = 'forged'), 'audit log has exactly the two genuine new rows');
+select t.ok(exists (select 1 from public.verification_results where id = 'bb000000-0000-4000-8000-0000000000e1')
+            and exists (select 1 from public.review_decisions where id = 'bb000000-0000-4000-8000-0000000000d1')
+            and exists (select 1 from public.scans where id = 'bb000000-0000-4000-8000-000000000001'), 'refused truncates removed nothing');
 
 -- every public table has RLS on
 select t.ok(not exists (select 1 from pg_tables where schemaname = 'public' and not rowsecurity), 'RLS enabled on every table');

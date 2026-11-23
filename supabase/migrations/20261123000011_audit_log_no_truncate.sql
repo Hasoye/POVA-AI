@@ -1,0 +1,11 @@
+-- Audit log hardening: application roles can't TRUNCATE the Activity Log.
+--
+-- The audit log is immutable application history. Row-level triggers already stop DELETE (audit_logs_no_delete) and
+-- UPDATE (audit_logs_immutable), but TRUNCATE doesn't fire row triggers, and the Supabase-style default privileges
+-- ("grant all on tables to anon, authenticated, service_role") include TRUNCATE. So the roles the app switches to
+-- (authenticated for staff/users, service_role for the server pipeline) could empty the table in one statement.
+--
+-- Nothing in the app truncates any table; audit rows are written by the security-definer public.audit_row() trigger
+-- (running as the table owner), so this changes no normal behaviour. The table owner / migration role keeps its
+-- rights (owners can't be revoked anyway). Only TRUNCATE is revoked; the existing DELETE/UPDATE protection is untouched.
+revoke truncate on table public.audit_logs from public, anon, authenticated, service_role;

@@ -53,7 +53,7 @@ if (missingFx.length) {
 const base = env.DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/pova_dev";
 const evalDb = await recreateDatabase(base, "pova_ai_eval");
 const migrations = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql")).sort().map((f) => `supabase/migrations/${f}`);
-await applySqlFiles(evalDb, ["supabase/tests/00_supabase_shim.sql", ...migrations, "supabase/seed/dev_seed.sql", "supabase/seed/dev_rules.sql", "supabase/seed/eval_seed.sql"]);
+await applySqlFiles(evalDb, ["supabase/tests/00_supabase_shim.sql", ...migrations, "supabase/seed/dev_accounts.sql", "supabase/seed/dev_seed.sql", "supabase/seed/dev_rules.sql", "supabase/seed/eval_seed.sql"]);
 const storage = path.resolve(".data/ai-eval");
 rmSync(storage, { recursive: true, force: true });
 const REFS: Record<string, string[]> = {

@@ -103,3 +103,24 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
 - No persistence: nothing reaches My scans, reports or product requests, and images are never stored (security-privacy.md).
 - The real production backend still needs its proper providers later (integration-runbook.md).
 - The landing hero CTA now reads **Verify product →** (arrow only; the upload icon is removed) and still goes to `/scan`.
+
+## Structured genuine-reference intake (2026-11-23)
+- **Photos:** each reference photo is uploaded in its own named field. Its `reference_assets.view` is exactly that field, never derived from upload order.
+  - Required: front, back, barcode, batch_expiry.
+  - Optional: left_side, right_side, top, bottom, seal_cap, logo_detail, overall, other_detail.
+  - The legacy `detail` value stays readable for older rows.
+- **Batch details:** `batch_lot`, `manufactured_on` and `expires_on` sit on `genuine_references`. The supplier, store or distributor name stays in `reference_sources.name`, so nothing is duplicated. Many batches can coexist under one packaging version; no minimum batch count. A redesign is a new `packaging_versions` row and never overwrites an older one.
+- **Proof of purchase / source evidence** is stored in its own table `reference_provenance_assets` and private bucket `reference-provenance`, never in `reference_assets`. Comparison code reads only verified `reference_assets`, so a receipt can't be sent to the AI as packaging imagery.
+- **Status:** new references always start `pending`. Verifying is a deliberate staff action with a stated method, and a variant is never marked supported automatically.
+- **One-staff MVP:** the uploader may verify their own reference. `uploaded_by`, `verified_by`, `verified_at`, `verification_method` and `reference_reviews` keep the history. A two-person rule can be added later as one check in `guard_reference_status()`.
+- **Customer photos are leads only:** customer scan and Product Not Found photos never become references, and the source-trust guard refuses verification for `user_submission` and `social_media` sources.
+- Migration `20261123000009_structured_reference_intake.sql` was created, but not executed.
+
+## Admin information architecture (2026-11-23)
+- Navigation: Overview · Products · Trusted References · Scan Reviews · Product Requests · Intelligence, then (admin only) Settings · Activity Log.
+  - Routes are unchanged: `/admin/catalogue` is Products, `/admin/references` is Trusted References, `/admin/reviews` is Scan Reviews, `/admin/requests` is Product Requests, `/admin/rules` is Settings, `/admin/audit` is Activity Log.
+  - Exactly one nav item is active; detail pages belong to their section.
+- Labels, statuses and activity descriptions come from `src/lib/admin/presentation.ts`. That is presentation only: stored values, permissions and verification semantics are unchanged. Raw table names, actions, IDs and JSON stay available under "View technical details" / "Advanced configuration".
+- **Add product** (`createProductGuided`, admin only) creates or reuses the manufacturer and product, then creates the variant and its first packaging version in one transaction. These are the same rows the separate forms create.
+- **Continue reference** (`addReferencePhotos`, staff) adds photos only for views not yet captured, only on references awaiting approval. It never replaces a captured view or changes a trusted, rejected or archived reference.
+- Intelligence stays a first-class MVP area: patterns show their trust level ("not used against products" until Corroborated or Confirmed); anomalies show scans, independent users, first and last seen, and the review threshold from `system_config`.

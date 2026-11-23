@@ -3,7 +3,8 @@
 //  2. Deletes raw photos of completed scans older than system_config 'retention.raw_scan_image_days' (default 30),
 //     except where public.scan_images_due_for_purge() exempts them (reported, open review, hold, active cluster).
 //     Rows are kept with purged_at set, so evidence, verdicts and audit remain intact.
-//  3. Deletes local image files no longer referenced by any database row (deleted scans, deleted users).
+//  3. Deletes local image files no longer referenced by any database row (deleted scans, deleted users), and staff
+//     photo uploads under staging/ that were never saved, once older than 48 h (same rule as production).
 // Usage: node scripts/purge-storage.ts <DATABASE_URL> <LOCAL_STORAGE_DIR> [--dry-run]
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +13,8 @@ import postgres from "postgres";
 const [url, dir, flag] = process.argv.slice(2);
 if (!url || !dir) throw new Error("usage: purge-storage.ts <DATABASE_URL> <LOCAL_STORAGE_DIR> [--dry-run]");
 const dry = flag === "--dry-run";
+/** Must equal STAGING_MAX_AGE_MS in src/lib/references/upload-token.ts (a test checks they match). */
+const STAGING_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const sql = postgres(url, { onnotice: () => undefined });
 const root = path.resolve(dir);
 
@@ -40,6 +43,7 @@ const referenced: Record<string, Set<string>> = {
   "report-images": new Set((await sql<{ p: string }[]>`select storage_path as p from public.user_report_images`).map((r) => r.p)),
   "request-images": new Set((await sql<{ p: string }[]>`select storage_path as p from public.product_verification_request_images`).map((r) => r.p)),
   "reference-assets": new Set((await sql<{ p: string }[]>`select storage_path as p from public.reference_assets`).map((r) => r.p)),
+  "reference-provenance": new Set((await sql<{ p: string }[]>`select storage_path as p from public.reference_provenance_assets`).map((r) => r.p)),
   "counterfeit-assets": new Set((await sql<{ p: string }[]>`select storage_path as p from public.counterfeit_pattern_assets`).map((r) => r.p))
 };
 await sql.end();
@@ -58,8 +62,11 @@ for (const [bucket, keep] of Object.entries(referenced)) {
   const base = path.join(root, bucket);
   for (const f of await walk(base)) {
     const rel = path.relative(base, f).split(path.sep).join("/");
-    // Grace period: never delete files younger than 10 minutes (upload in progress).
-    if (keep.has(rel) || Date.now() - (await stat(f)).mtimeMs < 10 * 60_000) continue;
+    // Grace period: never delete files younger than 10 minutes (upload in progress). Staff photos waiting to be saved
+    // live under staging/ and are kept for STAGING_MAX_AGE_MS (48 h) — the same rule as the production cleanup job
+    // (src/lib/server/upload-cleanup.ts), so nothing a valid upload grant could still attach is removed.
+    const grace = rel.startsWith("staging/") ? STAGING_MAX_AGE_MS : 10 * 60_000;
+    if (keep.has(rel) || Date.now() - (await stat(f)).mtimeMs < grace) continue;
     if (!dry) await rm(f, { force: true });
     removed++;
   }

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { scanProgress, verificationEligibility, type BarcodeNeed, type FrameEvidence } from "@/lib/scan/evidence";
 
@@ -87,9 +87,15 @@ describe("the public gate cannot be bypassed from the request", () => {
     expect(evalRoute).toMatch(/APP_ENV === "production"/);
     expect(evalRoute).toMatch(/timingSafeEqual/);
   });
-  it("evaluateScan is imported only by the internal evaluation route", async () => {
-    const { execSync } = await import("node:child_process");
-    const hits = execSync("grep -rl evaluateScan src", { encoding: "utf8" }).trim().split("\n").sort();
+  it("evaluateScan is imported only by the internal evaluation route", () => {
+    // Cross-platform (no grep): every file under src whose contents mention evaluateScan, as forward-slash paths.
+    const filesUnder = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory()) return filesUnder(rel);
+        return e.isFile() ? [rel] : [];
+      });
+    const hits = filesUnder("src").filter((f) => readFileSync(f, "utf8").includes("evaluateScan")).sort();
     expect(hits).toEqual(["src/app/api/internal/eval/scans/[id]/analyze/route.ts", "src/lib/server/scans.ts"]);
   });
 });

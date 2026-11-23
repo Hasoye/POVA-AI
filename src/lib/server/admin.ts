@@ -47,7 +47,11 @@ export async function isStaffEmail(email: string): Promise<boolean> {
 }
 
 /** Maps database guard / RLS errors to messages staff can act on. */
+/** An error whose message is written for staff and is safe to show as-is (never raw database text). */
+export class StaffFacingError extends Error {}
+
 export function adminErrorMessage(e: unknown): string {
+  if (e instanceof StaffFacingError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
   if (m.includes("row-level security")) return "You don't have permission to do that.";
   for (const known of ["only an admin", "can only be verified by", "cannot be verified directly", "requires a reviewer", "immutable", "cannot be deleted", "actor must be", "requires an approved", "is required"]) {

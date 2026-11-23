@@ -5,7 +5,10 @@ import { UUID_RE } from "@/lib/server/http";
 import type { VerificationResult } from "@/lib/verification/types";
 import { decideReview, resolveCluster, setRetentionHold } from "../../../actions";
 import { Flash, type SP } from "../../../Flash";
+import { CLUSTER_STATUS, CONFIDENCE_LABEL, label, REVIEW_STATUS, REVIEW_SUBJECT, status, VERDICT_LABEL } from "@/lib/admin/presentation";
+import { StatusBadge, TechnicalDetails } from "../../../components";
 import { Badge, fmt, imgUrl } from "../../../ui";
+import Link from "next/link";
 import styles from "../../../admin.module.css";
 
 export default async function ReviewDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
@@ -43,16 +46,17 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
   const { review } = d;
   return (
     <>
-      <h1 className={styles.h1}>Review · {review.subject_type.replace("_", " ")}</h1>
+      <p className={styles.muted}><Link href={review.subject_type === "anomaly_cluster" ? "/admin/intelligence" : "/admin/reviews"} className={styles.textLink}>← {review.subject_type === "anomaly_cluster" ? "Intelligence" : "Scan Reviews"}</Link></p>
+      <h1 className={styles.h1}>{label(REVIEW_SUBJECT, review.subject_type)}</h1>
       <Flash sp={await searchParams} />
-      <div className={styles.inline}><Badge v={review.status} /><span className={styles.muted}>Opened {fmt(review.created_at)} — {review.reasons.join("; ")}</span></div>
+      <div className={styles.inline}><StatusBadge {...status(REVIEW_STATUS, review.status)} /><span className={styles.muted}>Opened {fmt(review.created_at)}{review.reasons.length ? ` — ${review.reasons.join("; ")}` : ""}</span></div>
 
       {d.scan?.result && (
         <section className={styles.panel} data-testid="review-scan">
           <h2 className={styles.h2}>Verification result</h2>
-          <div className={styles.inline}><Badge v={d.scan.result.verdict} /><span className={styles.badge}>confidence {d.scan.result.confidence}</span>
-            <span className={styles.muted}>rules {d.scan.result.rule_version} · model {d.scan.result.model_version ?? "—"} · {fmt(d.scan.result.created_at)}</span></div>
-          <p className={styles.muted} style={{ marginTop: 10 }}>AI proposed: <strong>{d.scan.result.audit.aiProposedAssessment ?? "—"}</strong> · initial: <strong>{d.scan.result.audit.initialAssessment}</strong> · final: <strong>{d.scan.result.audit.finalAssessment}</strong></p>
+          <div className={styles.inline}><StatusBadge {...status(VERDICT_LABEL, d.scan.result.verdict)} /><span className={styles.badge}>{label(CONFIDENCE_LABEL, d.scan.result.confidence)}</span>
+            <span className={styles.muted}>Rule version {d.scan.result.rule_version} · {fmt(d.scan.result.created_at)}</span></div>
+          <p className={styles.muted} style={{ marginTop: 10 }}>AI-proposed assessment: <strong>{d.scan.result.audit.aiProposedAssessment ?? "—"}</strong> · initial: <strong>{d.scan.result.audit.initialAssessment}</strong> · final: <strong>{d.scan.result.audit.finalAssessment}</strong></p>
           <div className={styles.thumbs} style={{ marginTop: 10 }}>{d.scan.images.map((i) => <img key={i.storage_path} src={imgUrl("scan-images", i.storage_path)} alt={i.usable ? "Scan photo" : `Unusable: ${i.quality_issues.join(", ")}`} style={{ opacity: i.usable ? 1 : 0.4 }} />)}</div>
           <h2 className={styles.h2} style={{ marginTop: 16 }}>Findings</h2>
           <table className={styles.table}><tbody>{d.scan.result.audit.findings.map((f, i) => <tr key={i}><td><Badge v={f.severity} /></td><td>{f.group}</td><td>{f.description}</td><td className={styles.muted}>{f.source}</td></tr>)}</tbody></table>
@@ -71,13 +75,13 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
               <button className={styles.btnGhost}>{d.scan.hold.retention_hold ? "Lift photo hold" : "Keep photos for investigation"}</button>
             </form>
           )}
-          <details style={{ marginTop: 10 }}><summary className={styles.muted}>Full audit record</summary><pre className={styles.pre}>{JSON.stringify(d.scan.result.audit, null, 2)}</pre></details>
+          <TechnicalDetails summary="View technical details (full audit record)"><p className={styles.muted}>Model {d.scan.result.model_version ?? "—"}</p><pre className={styles.pre}>{JSON.stringify(d.scan.result.audit, null, 2)}</pre></TechnicalDetails>
         </section>
       )}
 
       {d.report?.report && (
         <section className={styles.panel} data-testid="review-report">
-          <h2 className={styles.h2}>User report <Badge v={d.report.report.status} /></h2>
+          <h2 className={styles.h2}>Customer report <Badge v={d.report.report.status} /></h2>
           <p className={styles.muted}>Unverified intelligence. Do not publicly accuse a seller based on a report alone.</p>
           <table className={styles.table}><tbody>
             <tr><td>Where bought</td><td>{d.report.report.where_bought ?? "—"}</td></tr>
@@ -94,7 +98,7 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
 
       {d.cluster && (
         <section className={styles.panel}>
-          <h2 className={styles.h2}>Anomaly cluster <Badge v={d.cluster.status} /></h2>
+          <h2 className={styles.h2}>Repeated scan anomaly <StatusBadge {...status(CLUSTER_STATUS, d.cluster.status)} /></h2>
           <p className={styles.muted}>{d.cluster.signature} — {d.cluster.independent_users} independent verified user(s), {d.cluster.scan_count} scan(s) in total.</p>
           {d.cluster.status === "pending_review" && <div className={styles.inline} style={{ marginTop: 10 }}>
             <form action={resolveCluster}><input type="hidden" name="id" value={d.cluster.id} /><input type="hidden" name="reviewId" value={id} /><input type="hidden" name="action" value="promote" /><button className={styles.btnGhost}>Promote to pattern (Under Review)</button></form>

@@ -1,5 +1,7 @@
--- DEVELOPMENT/TEST SEED ONLY — fictional brand and people. Never load into production.
--- Run as the database owner (migrations/SQL editor session) after migrations.
+-- DEMO DATA FOR AUTOMATED TESTS / EVALUATION ONLY — fictional brand and people. Never load into production.
+-- Not part of the default local database (that is dev_accounts.sql + dev_rules.sql only): loaded by `db:dev --demo`,
+-- the end-to-end and storage tests and the AI evaluation. Run as the database owner after migrations.
+-- The account rows below repeat dev_accounts.sql (idempotent) so this file still works on its own.
 insert into auth.users (id, email) values
   ('d0000000-0000-4000-8000-0000000000ad', 'dev-admin@pova.test'),
   ('d0000000-0000-4000-8000-0000000000be', 'dev-reviewer@pova.test')
