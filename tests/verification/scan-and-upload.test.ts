@@ -4,12 +4,13 @@ import { MAX_UPLOAD_BYTES, scanImagePath, validateImageUpload } from "@/lib/secu
 
 describe("adaptive scanning (PRD §7–§10)", () => {
   it("flat product: front then back is enough; stops asking", () => {
+    const seen = (surface: "front" | "back") => [{ surface, confidence: "high" as const, visibility: "full" as const }];
     const p = scanProgress({
       packagingType: "sachet_pouch",
       requireBatchExpiry: false,
       frames: [
-        { frameId: "1", issues: [], found: ["product_identity", "packaging"] },
-        { frameId: "2", issues: [], found: ["barcode", "manufacturer"] }
+        { frameId: "1", issues: [], found: ["product_identity", "packaging"], surfaces: seen("front") },
+        { frameId: "2", issues: [], found: ["barcode", "manufacturer"], surfaces: seen("back") }
       ]
     });
     expect(p.sufficient).toBe(true);
@@ -17,24 +18,33 @@ describe("adaptive scanning (PRD §7–§10)", () => {
   });
 
   it("asks for the exact missing detail, not a side number", () => {
-    const p = scanProgress({ packagingType: "box_carton", requireBatchExpiry: false, frames: [{ frameId: "1", issues: [], found: ["product_identity", "packaging", "manufacturer"] }] });
+    const seen = (surface: "front" | "back") => [{ surface, confidence: "high" as const, visibility: "full" as const }];
+    const p = scanProgress({ packagingType: "box_carton", requireBatchExpiry: false, frames: [
+      { frameId: "1", issues: [], found: ["product_identity", "packaging"], surfaces: seen("front") },
+      { frameId: "2", issues: [], found: ["manufacturer"], surfaces: seen("back") }] });
     expect(p.nextRequest).toBe("show_barcode");
     expect(p.items.find((i) => i.item === "barcode")?.captured).toBe(false);
   });
 
-  it("bottle asks the user to rotate", () => {
-    const p = scanProgress({ packagingType: "bottle", requireBatchExpiry: false, frames: [{ frameId: "1", issues: [], found: ["product_identity", "packaging"] }] });
+  it("bottle asks for the back label first, then to rotate", () => {
+    const seen = (surface: "front" | "back") => [{ surface, confidence: "high" as const, visibility: "full" as const }];
+    const front = { frameId: "1", issues: [], found: ["product_identity", "packaging"] as ("product_identity" | "packaging")[], surfaces: seen("front") };
+    expect(scanProgress({ packagingType: "bottle", requireBatchExpiry: false, frames: [front] }).nextRequest).toBe("show_back_label");
+    const p = scanProgress({ packagingType: "bottle", requireBatchExpiry: false, frames: [front, { frameId: "2", issues: [], found: [], surfaces: seen("back") }] });
     expect(p.nextRequest).toBe("rotate_slowly");
   });
 
   it("poor-quality frames never count as evidence and give guidance", () => {
     const p = scanProgress({ packagingType: "jar", requireBatchExpiry: false, frames: [{ frameId: "1", issues: ["glare"], found: ["product_identity", "packaging", "barcode", "manufacturer"] }] });
     expect(p.sufficient).toBe(false);
-    expect(p.guidance).toBe("Reduce glare.");
+    expect(p.guidance).toBe("Tilt the product slightly.");
   });
 
   it("medicines require batch/expiry", () => {
-    const p = scanProgress({ packagingType: "box_carton", requireBatchExpiry: true, frames: [{ frameId: "1", issues: [], found: ["product_identity", "packaging", "barcode", "manufacturer"] }] });
+    const seen = (surface: "front" | "back") => [{ surface, confidence: "high" as const, visibility: "full" as const }];
+    const p = scanProgress({ packagingType: "box_carton", requireBatchExpiry: true, frames: [
+      { frameId: "1", issues: [], found: ["product_identity", "packaging"], surfaces: seen("front") },
+      { frameId: "2", issues: [], found: ["barcode", "manufacturer"], surfaces: seen("back") }] });
     expect(p.nextRequest).toBe("show_bottom");
   });
 

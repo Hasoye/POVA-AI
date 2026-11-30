@@ -13,6 +13,7 @@ const SOURCE_HINT: Record<string, string> = { internal_verified: "Bought and che
  * never from upload order). Proof of purchase has a separate slot and is stored apart from the comparison photos.
  */
 export interface ReferenceDefaults {
+  /** Dates as shown to staff: "08/2026" (month precision) or "15/08/2026". */
   batchLot?: string | null; manufacturedOn?: string | null; expiresOn?: string | null; sourceName?: string | null; sourceType?: string | null;
   /** Edit product: current photo per view (kept unless replaced) and current proof of purchase. */
   photos?: Partial<Record<string, string>>; proof?: string | null;
@@ -46,8 +47,11 @@ export function ReferenceFields({ idPrefix = "", defaults }: { idPrefix?: string
         <legend>Batch details · optional</legend>
         <div className={styles.form}>
           <label className={styles.field}>Batch / lot<input name="batchLot" className={styles.input} maxLength={80} defaultValue={defaults?.batchLot ?? ""} data-testid={t("ref-batch")} /></label>
-          <label className={styles.field}>Manufacture date<input name="manufacturedOn" type="date" className={styles.input} defaultValue={defaults?.manufacturedOn ?? ""} data-testid={t("ref-made")} /></label>
-          <label className={styles.field}>Expiry date<input name="expiresOn" type="date" className={styles.input} defaultValue={defaults?.expiresOn ?? ""} data-testid={t("ref-expiry")} /></label>
+          {/* As printed: most packs give month and year (MFG 08/2026); a full date is accepted too. No day is invented. */}
+          <label className={styles.field}>Manufacture date<span className={styles.hint}>As printed — MM/YYYY or DD/MM/YYYY</span>
+            <input name="manufacturedOn" type="text" inputMode="numeric" autoComplete="off" className={styles.input} maxLength={20} placeholder="08/2026" defaultValue={defaults?.manufacturedOn ?? ""} data-testid={t("ref-made")} /></label>
+          <label className={styles.field}>Expiry date<span className={styles.hint}>As printed — MM/YYYY or DD/MM/YYYY</span>
+            <input name="expiresOn" type="text" inputMode="numeric" autoComplete="off" className={styles.input} maxLength={20} placeholder="08/2028" defaultValue={defaults?.expiresOn ?? ""} data-testid={t("ref-expiry")} /></label>
         </div>
       </fieldset>
 

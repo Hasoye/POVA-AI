@@ -19,6 +19,7 @@ import {
   type Severity,
   type VerificationCheck,
   type VerificationResult,
+  type InspectionAudit,
   type Verdict
 } from "./types";
 
@@ -44,6 +45,12 @@ export interface VerificationInput {
   patterns: CounterfeitPatternRef[];
   /** null when no AI comparison ran (e.g. barcode-only input). */
   ai: ParsedAi | null;
+  /**
+   * The physical inspection (optional for older callers). positiveAllowed=false (a required detail or face could not
+   * be established) caps the outcome at "review recommended"; conflictingDetails (the photos disagree on the
+   * product's details and no barcode settled it) is an unresolved conflict. Missing evidence is never a finding.
+   */
+  inspection?: InspectionAudit & { conflictingDetails?: boolean };
 }
 
 type Comparison = AiComparisonOutput["versionComparisons"][number];
@@ -61,6 +68,10 @@ export const USER_MESSAGES: Record<Verdict, string> = {
   unable_to_verify:
     "There is not enough reliable evidence to make an assessment. This does not mean the product is fake."
 };
+
+const INSPECTION_FLOOR = "Inspection incomplete";
+export const LIMITED_MESSAGE =
+  "No differences were found in what we could inspect, but some details couldn't be established, so this result can't confirm the product.";
 
 const HIGH_RISK_NOTICE =
   "A visual check alone can't confirm this product is safe to use. Confirm with a pharmacist, the manufacturer or another trusted source.";
@@ -320,6 +331,12 @@ export function verify(input: VerificationInput): VerificationResult {
   }
 
   // 11. Final decision.
+  // Inspection limits: what couldn't be established lowers what the evidence can SUPPORT (never a negative finding).
+  const insp = input.inspection;
+  if (insp?.conflictingDetails) {
+    ctx.conflicts.push({ kind: "photo_details_disagree", description: "The photos show different product details and no barcode confirmed which is right", resolution: "unresolved" });
+  }
+  if (insp && !insp.positiveAllowed) ctx.floors.push(`${INSPECTION_FLOOR}: ${insp.limitations.map((l) => l.text).join(" ") || "some required details could not be established"}`);
   if (ctx.conflicts.some((c) => c.resolution === "unresolved")) ctx.floors.push("Evidence conflicts remain unresolved");
   let verdict = decideFromFindings(rules, ctx.findings, ctx.floors.length > 0);
 
@@ -341,7 +358,9 @@ export function verify(input: VerificationInput): VerificationResult {
 
   const nextAction: NextAction =
     verdict === "major_mismatch" ? "do_not_rely_until_verified" : verdict === "review_recommended" ? "verify_further_before_use" : "none";
-  return ctx.finish(verdict, { message: USER_MESSAGES[verdict], nextAction, ai });
+  // Review only because the inspection couldn't establish everything (no difference found): say exactly that.
+  const limitedOnly = verdict === "review_recommended" && ctx.findings.length === 0 && ctx.floors.every((f) => f.startsWith(INSPECTION_FLOOR));
+  return ctx.finish(verdict, { message: limitedOnly ? LIMITED_MESSAGE : USER_MESSAGES[verdict], nextAction, ai });
 }
 
 // ---------------------------------------------------------------------------
@@ -441,7 +460,8 @@ class Ctx {
         findings: this.findings,
         conflicts: this.conflicts,
         discarded: this.discarded,
-        aiOutputValid: this.aiOutputValid
+        aiOutputValid: this.aiOutputValid,
+        ...(input.inspection ? { inspection: { completion: input.inspection.completion, summary: input.inspection.summary, limitations: input.inspection.limitations, positiveAllowed: input.inspection.positiveAllowed } } : {})
       }
     };
   }

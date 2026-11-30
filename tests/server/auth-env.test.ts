@@ -55,12 +55,36 @@ describe("server environment guard (PRD §49)", () => {
     expect(get).toThrow(/SUPABASE_SERVICE_ROLE_KEY|AI_PROVIDER_API_KEY/);
   });
 
-  it("Gemini is development/evaluation only and needs a key", async () => {
-    expect(await load({ APP_ENV: "production", AUTH_PROVIDER: "supabase", STORAGE_PROVIDER: "supabase", AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k", AI_MODEL_ID: "gemini-2.5-flash",
-      NEXT_PUBLIC_SUPABASE_URL: "https://x.supabase.co", NEXT_PUBLIC_SUPABASE_ANON_KEY: "a", SUPABASE_SERVICE_ROLE_KEY: "s" })).toThrow(/development\/evaluation only/);
-    expect(await load({ APP_ENV: "development", AUTH_PROVIDER: "dev", STORAGE_PROVIDER: "local", AI_PROVIDER: "gemini" })).toThrow(/AI_PROVIDER_API_KEY/);
-    const ok = await load({ APP_ENV: "development", AUTH_PROVIDER: "dev", STORAGE_PROVIDER: "local", AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k", AI_MODEL_ID: "gemini-2.5-flash" });
+  const prodSupabase = { APP_ENV: "production", AUTH_PROVIDER: "supabase", STORAGE_PROVIDER: "supabase",
+    NEXT_PUBLIC_SUPABASE_URL: "https://x.supabase.co", NEXT_PUBLIC_SUPABASE_ANON_KEY: "a", SUPABASE_SERVICE_ROLE_KEY: "s" };
+
+  it("Gemini runs in production when its credentials are present (MVP vision provider)", async () => {
+    const ok = await load({ ...prodSupabase, AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k", AI_MODEL_ID: "gemini-3.5-flash-lite" });
     expect(ok().AI_PROVIDER).toBe("gemini");
+    expect(ok().AI_MODEL_ID).toBe("gemini-3.5-flash-lite");
+  });
+
+  it("Gemini still needs its key and model, in production and in development", async () => {
+    for (const env of [prodSupabase, { APP_ENV: "development", AUTH_PROVIDER: "dev", STORAGE_PROVIDER: "local" }]) {
+      expect(await load({ ...env, AI_PROVIDER: "gemini", AI_MODEL_ID: "gemini-3.5-flash-lite" }), env.APP_ENV).toThrow(/AI_PROVIDER_API_KEY is required/);
+      expect(await load({ ...env, AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k" }), env.APP_ENV).toThrow(/AI_MODEL_ID is required/);
+      expect(await load({ ...env, AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "", AI_MODEL_ID: "gemini-3.5-flash-lite" }), env.APP_ENV).toThrow(/AI_PROVIDER_API_KEY/);
+    }
+  });
+
+  it("development Gemini configuration still works", async () => {
+    const ok = await load({ APP_ENV: "development", AUTH_PROVIDER: "dev", STORAGE_PROVIDER: "local", AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k", AI_MODEL_ID: "gemini-3.5-flash-lite" });
+    expect(ok().AI_PROVIDER).toBe("gemini");
+  });
+
+  it("production with Gemini keeps every other protection", async () => {
+    const gem = { ...prodSupabase, AI_PROVIDER: "gemini", AI_PROVIDER_API_KEY: "k", AI_MODEL_ID: "gemini-3.5-flash-lite" };
+    expect(await load({ ...gem, AUTH_PROVIDER: "dev" })).toThrow(/AUTH_PROVIDER=dev is not allowed in production/);
+    expect(await load({ ...gem, STORAGE_PROVIDER: "local" })).toThrow(/STORAGE_PROVIDER=local is not allowed in production/);
+    expect(await load({ ...gem, AI_PROVIDER: "dev" })).toThrow(/AI_PROVIDER=dev is not allowed in production/);
+    expect(await load({ ...gem, EVAL_INTERNAL_TOKEN: "x".repeat(64) })).toThrow(/test-only/);
+    expect(await load({ ...gem, GEMINI_API_BASE_URL: "http://127.0.0.1:9999" })).toThrow(/GEMINI_API_BASE_URL is a test-only override/);
+    expect(await load({ ...gem, SUPABASE_SERVICE_ROLE_KEY: "" })).toThrow(/SUPABASE_SERVICE_ROLE_KEY/);
   });
 
   it("refuses the internal evaluation route secret in production", async () => {

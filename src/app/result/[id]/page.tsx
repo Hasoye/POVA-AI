@@ -9,8 +9,9 @@ import { VERDICT_LABEL } from "@/components/verdicts";
 import { auth } from "@/lib/server/auth";
 import { UUID_RE } from "@/lib/server/http";
 import { getResult, type ResultDto } from "@/lib/server/scans";
+import { InspectionSummary } from "./InspectionSummary";
 import { BARCODE_NOT_AVAILABLE, BARCODE_NOT_AVAILABLE_DETAIL } from "@/lib/verification/engine";
-import { scanFlags } from "@/lib/server/user-actions";
+import { requestPrefill, scanFlags } from "@/lib/server/user-actions";
 import { getAccountEmail } from "@/lib/server/profile";
 import { RequestVerificationForm } from "@/components/RequestVerificationForm";
 import { isDemoMode } from "@/lib/server/demo";
@@ -72,16 +73,23 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   if (needsReference) {
     // Product not in our trusted references yet: a dedicated "Product not found" page (not a verdict screen).
     const defaultEmail = (await getAccountEmail(userId)) ?? "";
+    // What the scan already read (stored extraction + the clearest photo), owner-only; no new AI call.
+    const prefill = flags.requested ? undefined : await requestPrefill(userId, r.scanId);
     return (
       <>
         <Nav />
         <main className={`${styles.page} ${styles.notFoundPage}`} data-testid="result-page" data-verdict={r.verdict} data-view="product-not-found">
           <div className={styles.notFound}>
-            <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} header={
+            <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} prefill={prefill} header={
               <header className={styles.head}>
                 <h1 className={styles.title}>Product not found</h1>
                 <p className={styles.sub}>We don&apos;t have this product in our verified database yet but you can notify us by filling the form below.</p>
                 <p className={styles.notFake} data-testid="not-fake-note"><InfoIcon size={16} color="#6e6a6a" />This does not mean it is fake — we just can&apos;t assess it yet.</p>
+                {r.inspection && (
+                  // What the scan still collected: useful to the person (and prefilled below), never a verdict.
+                  <InspectionSummary inspection={r.inspection} title="What we could read from your photos"
+                    note="We couldn't match this product to a supported catalogue entry, so its authenticity has not been established." />
+                )}
               </header>
             } />
           </div>
@@ -140,6 +148,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
 
           <div className={styles.body}>
             {r.safetyNotice && <p className={styles.notice} role="note"><InfoIcon />{r.safetyNotice}</p>}
+
+            {r.inspection && <InspectionSummary inspection={r.inspection} />}
 
             <section className={styles.stack24} aria-labelledby="summary-title">
               <h2 id="summary-title" className={styles.h2}>Verification summary</h2>

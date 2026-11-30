@@ -1,6 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
+import { chromePath, fakeCamera } from "./tests/e2e/support/fake-camera";
 
-const chrome = process.env.CHROME_PATH ?? "/usr/bin/google-chrome";
+// Cross-platform: Chrome from CHROME_PATH or the usual install location (else Playwright's own browser); the fake
+// camera recordings live in the OS temp folder (built by `node scripts/fake-camera.ts`; env overrides still apply).
+const chrome = chromePath();
+const fakeVideo = (file: string) => ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${file}`];
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 90_000,
@@ -18,10 +22,35 @@ export default defineConfig({
         permissions: ["camera"],
         launchOptions: {
           executablePath: chrome,
-          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${process.env.FAKE_CAMERA ?? "/tmp/fake-camera.y4m"}`]
+          args: fakeVideo(fakeCamera.still)
         }
       },
       testMatch: /mobile/
+    },
+    // Hands-free capture: a fake camera that shows the front of a pack, then its back (scripts/e2e.sh builds it).
+    {
+      name: "mobile-auto",
+      use: {
+        viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+        userAgent: devices["Pixel 7"].userAgent,
+        permissions: ["camera"],
+        launchOptions: {
+          executablePath: chrome,
+          args: fakeVideo(fakeCamera.turn)
+        }
+      },
+      testMatch: /hands-free/
+    },
+    // Real-device regression: the front shown again (tilted, shifted, zoomed, dimmer) must never count as the back.
+    {
+      name: "mobile-surface",
+      use: {
+        viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+        userAgent: devices["Pixel 7"].userAgent,
+        permissions: ["camera"],
+        launchOptions: { executablePath: chrome, args: fakeVideo(fakeCamera.tilt) }
+      },
+      testMatch: /surface-regression/
     },
     // DEMO_MODE server (scripts/e2e-demo.sh: only DEMO_MODE=true in its environment). Fake camera for the mobile path.
     {
@@ -31,7 +60,7 @@ export default defineConfig({
         baseURL: process.env.E2E_DEMO_BASE_URL ?? "http://localhost:3200",
         launchOptions: {
           executablePath: chrome,
-          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${process.env.FAKE_CAMERA ?? "/tmp/fake-camera.y4m"}`]
+          args: fakeVideo(fakeCamera.still)
         }
       },
       testMatch: /demo-mode/

@@ -44,6 +44,16 @@ export async function limit(name: string, max: number, windowSeconds: number, su
   return rateLimit(`${name}:${subject ?? (await clientKey())}`, max, windowSeconds);
 }
 
+/**
+ * Seconds until the current fixed rate-limit window ends. check_rate_limit uses epoch-aligned windows
+ * (window_start = floor(epoch / window) * window), so the allowance is restored exactly at the next boundary —
+ * the person can be told the real time instead of "a few minutes".
+ */
+export function windowResetSeconds(windowSeconds: number, nowMs = Date.now()): number {
+  const elapsed = Math.floor(nowMs / 1000) % windowSeconds;
+  return Math.max(1, windowSeconds - elapsed);
+}
+
 export async function readPreAuth(): Promise<{ scanId: string; token: string } | null> {
   const raw = (await cookies()).get(PRE_AUTH_COOKIE)?.value;
   if (!raw) return null;
@@ -73,8 +83,13 @@ export async function accessFor(scanId: string): Promise<Access> {
 
 export function scanErrorResponse(e: unknown) {
   if (e instanceof ScanError) {
-    const status = { not_found: 404, forbidden: 403, bad_state: 409, invalid_upload: 400, too_many_images: 429, evidence_required: 409 }[e.code];
+    const status = {
+      not_found: 404, forbidden: 403, bad_state: 409, invalid_upload: 400, too_many_images: 429, evidence_required: 409,
+      frame_unreadable: 503, ai_unavailable: 503, ai_rate_limited: 429, ai_temporarily_unavailable: 503, ai_budget_exhausted: 429, analysis_in_progress: 409
+    }[e.code];
     if (e.code === "evidence_required") return fail(status, e.code, { required: e.required });
+    // AI failures: a safe diagnostic code and when to try again — never provider messages, URLs or keys.
+    if (e.ai) return fail(status, e.code, { diag: e.ai.diag, retryAfterSeconds: e.ai.retryAfterSeconds });
     return fail(status, e.code, { detail: e.message });
   }
   console.error("[api] unexpected error", e instanceof Error ? e.message : e);

@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { desktopScan, devOtp, uniq } from "./helpers";
+import { desktopScan, devOtp, solidPng, uniq } from "./helpers";
 import { expect, newClient, test } from "./pw";
 
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
@@ -81,7 +81,9 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   await page.getByTestId("new-manufacturer").fill(mfr);
   await page.getByTestId("new-market").fill("Nigeria");
   // Structured photos, filled in a scrambled order — each is stored under the view of the slot it was put in.
-  for (const v of ["batch_expiry", "front", "barcode", "back"]) await form.getByTestId(`ref-photo-${v}`).setInputFiles(PHOTO);
+  // (Plain textured test images: nothing on them is readable, so the photo check can't contradict this test product.)
+  const NEUTRAL = await solidPng(page, "#7a7a7a", "pack.png", true);
+  for (const v of ["batch_expiry", "front", "barcode", "back"]) await form.getByTestId(`ref-photo-${v}`).setInputFiles(NEUTRAL);
   await form.getByTestId("ref-batch").fill("TB2611A");
   await form.getByTestId("ref-source-name").fill("Viral 'original' post");
   await form.getByTestId("ref-source-type").selectOption("social_media");
@@ -97,6 +99,13 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   expect(await first.locator("img").first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   // Source trust still applies: a social-media source can't be verified as it stands. Verifying asks for a trusted
   // source instead (social media isn't offered), and the database still checks the tier.
+  // Verifying needs the photo check first (AI reading compared with the product details); it never approves anything.
+  await expect(first.getByTestId("verify-needs-check")).toBeVisible();
+  await expect(first.getByTestId("ref-verify")).toHaveCount(0);
+  await first.getByTestId("consistency-run").click();
+  await expect(page.getByTestId("flash-ok")).toContainText("Photos checked");
+  await expect(first.getByTestId("consistency")).toHaveAttribute("data-state", "nothing_readable");
+  await expect(first.getByTestId("reference-status")).toHaveText("Awaiting approval"); // the check changed nothing
   const pick = first.getByTestId("ref-verify-source");
   await expect(pick).toBeVisible();
   await expect(pick.locator("option")).not.toContainText(["Social media"]);
@@ -135,9 +144,9 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   await page.goto(variantUrl);
   await page.getByTestId("add-version").locator(":scope > summary").click();
   await page.getByTestId("upd-version-label").fill("2027 redesign");
-  for (const v of ["front", "back", "barcode", "batch_expiry"]) await upd.getByTestId(`upd-ref-photo-${v}`).setInputFiles(PHOTO);
+  for (const v of ["front", "back", "barcode", "batch_expiry"]) await upd.getByTestId(`upd-ref-photo-${v}`).setInputFiles(NEUTRAL);
   await upd.locator("summary", { hasText: "Optional photos" }).click();
-  await upd.getByTestId("upd-ref-photo-seal_cap").setInputFiles(PHOTO);
+  await upd.getByTestId("upd-ref-photo-seal_cap").setInputFiles(NEUTRAL);
   const src = `P.O.V.A purchase ${uniq()}`;
   await upd.getByTestId("upd-ref-source-name").fill(src);
   await upd.getByTestId("upd-ref-source-type").selectOption("internal_verified");
@@ -153,6 +162,8 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   await expect(row.getByTestId("reference-provenance").locator("figcaption")).toHaveText(["Receipt"]);
   await expect(row.getByTestId("reference-photos")).not.toContainText("Receipt"); // evidence never mixed into product photos
   // One-staff MVP: the uploader verifies their own reference.
+  await row.getByTestId("consistency-run").click();
+  await expect(page.getByTestId("current-reference").getByTestId("reference-row").filter({ hasText: src }).getByTestId("consistency")).toHaveAttribute("data-state", "nothing_readable");
   await row.getByTestId("ref-method").fill("Bought sealed from authorised distributor and inspected");
   await row.getByTestId("ref-verify").click();
   await expect(page.getByTestId("flash-ok")).toContainText("verified");

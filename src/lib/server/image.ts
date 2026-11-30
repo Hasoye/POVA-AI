@@ -1,5 +1,6 @@
 import "server-only";
 import sharp from "sharp";
+import { serverEnv } from "./env";
 import type { QualityIssue } from "@/lib/scan/evidence";
 
 /**
@@ -22,7 +23,9 @@ export async function processImage(input: Uint8Array): Promise<ProcessedImage> {
   const out = await base
     .clone()
     .resize({ width: MAX_EDGE, height: MAX_EDGE, fit: "inside", withoutEnlargement: true })
-    .jpeg({ quality: 85, mozjpeg: true }) // re-encode drops all metadata unless withMetadata() is called
+    // Same quality as before, standard libjpeg-turbo encoder: mozjpeg's smaller files cost ~120 ms per 1600 px photo
+    // (measured), on the critical path of every capture. Re-encoding drops all metadata unless withMetadata() is called.
+    .jpeg({ quality: 85 })
     .toBuffer({ resolveWithObject: true });
 
   const issues = await qualityIssues(out.data, out.info.width, out.info.height);
@@ -66,6 +69,9 @@ export async function qualityIssues(jpeg: Buffer, width: number, height: number)
 
 /** Provider-friendly copy for the vision model: ≤1568px long edge (the provider's recommended maximum), JPEG. */
 export async function forModel(jpeg: Uint8Array): Promise<string> {
-  const out = await sharp(Buffer.from(jpeg)).resize({ width: 1568, height: 1568, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+  // AI_IMAGE_MAX_EDGE (default 1568) lets the latency / small-print trade-off be measured on real devices before any change.
+  let edge = 1568;
+  try { edge = serverEnv().AI_IMAGE_MAX_EDGE; } catch { /* no server env (unit tests): the default */ }
+  const out = await sharp(Buffer.from(jpeg)).resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
   return out.toString("base64");
 }

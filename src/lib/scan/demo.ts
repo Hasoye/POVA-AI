@@ -9,7 +9,7 @@
  * (front → back label → barcode), using the real scanProgress()/viewOf() so the UI receives a genuine Progress.
  * Removing or replacing a photo removes its step, so guidance moves backward correctly.
  */
-import { scanProgress, viewLabel, viewOf, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType } from "./evidence";
+import { scanProgress, viewLabel, viewOf, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type Surface } from "./evidence";
 import { STAGE_KEYS, viewsNote, type StageState } from "./stages";
 
 export const DEMO_COOKIE = "pova_demo";
@@ -22,6 +22,9 @@ export const DEMO_STEPS: readonly (readonly EvidenceItem[])[] = [
   ["manufacturer"], // 2: back label — manufacturer and product details
   ["barcode"] // 3: barcode / details
 ];
+
+/** The pack surface each demonstration step shows (scripted: demo mode has no image analysis at all). */
+const DEMO_STEP_SURFACE: readonly Surface[] = ["front", "back", "back"];
 
 const REQUESTS: readonly CaptureRequest[] = ["show_front", "show_back_label", "show_barcode", "show_manufacturer_details", "show_bottom", "move_closer_expiry", "rotate_slowly"];
 
@@ -102,13 +105,17 @@ export function removeDemoImage(state: DemoState, imageId: string): DemoState | 
 
 /** Same shape as the real progress response (src/lib/server/scans.ts → ProgressDto / client Progress). */
 export function demoProgress(state: DemoState, lastImageId: string | null = null) {
-  const frames: FrameEvidence[] = state.imgs.map((m) => ({ frameId: m.i, issues: [], found: m.s >= 0 ? [...(DEMO_STEPS[m.s] ?? [])] : [] }));
+  const frames: FrameEvidence[] = state.imgs.map((m) => ({
+    frameId: m.i, issues: [], found: m.s >= 0 ? [...(DEMO_STEPS[m.s] ?? [])] : [],
+    surfaces: m.s >= 0 ? [{ surface: DEMO_STEP_SURFACE[m.s] ?? "other", confidence: "high" as const, visibility: "full" as const }] : []
+  }));
   const p = scanProgress({ packagingType: DEMO_PACKAGING, frames, requireBatchExpiry: false, barcodeNeededFor: null });
   const images = state.imgs.map((m, k) => {
     const request = m.r >= 0 ? (REQUESTS[m.r] ?? null) : null;
     const found = frames[k]?.found ?? [];
-    const view = viewOf(found, request);
-    return { id: m.i, view, label: viewLabel(view, DEMO_PACKAGING), usable: true, issues: [] as string[], found, request };
+    const observed = frames[k]?.surfaces ?? [];
+    const view = viewOf(found, request, observed);
+    return { id: m.i, view, label: viewLabel(view, DEMO_PACKAGING), usable: true, issues: [] as string[], found, request, surfaces: observed.map((o) => o.surface) };
   });
   return {
     ...p,

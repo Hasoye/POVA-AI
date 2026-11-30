@@ -73,6 +73,7 @@
 .list li { display: flex; gap: 14px; font-size: 14px; line-height: 1.45; color: #3d3a3a; letter-spacing: -0.28px; }
 .list li svg { flex-shrink: 0; margin-top: 1px; }
 .listMuted li { color: var(--muted); }
+.listMutedItem { color: var(--muted); }
 .ring { width: 12px; height: 12px; border-radius: 12px; border: 1.5px solid #c9c9cf; flex-shrink: 0; margin: 3px 2px 0; }
 .detail { color: var(--muted); font-size: 13px; display: block; margin-top: 2px; }
 .para { color: var(--muted); font-size: 16px; line-height: 1.6; letter-spacing: -0.32px; }

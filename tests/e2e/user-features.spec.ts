@@ -1,9 +1,15 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { expect, newClient, test } from "./pw";
 import { desktopScan, devOtp, enterOtp, uniq, uploadFrontAndBack } from "./helpers";
 
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
 const UNKNOWN = path.join(import.meta.dirname, "fixtures", "unknown-product.jpg");
+/** Files in the e2e server's private request-image store (LOCAL_STORAGE_DIR=.data/e2e). */
+const requestFiles = () => {
+  const dir = path.resolve(process.env.LOCAL_STORAGE_DIR ?? ".data/e2e", "request-images");
+  try { return readdirSync(dir, { recursive: true }).filter((f) => String(f).endsWith(".jpg")).length; } catch { return 0; }
+};
 
 test("history, report, sign out and returning-user login keep the same account (PRD §6, §37, §38)", async ({ page }) => {
   const email = `hist.${uniq()}@example.com`;
@@ -85,6 +91,14 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await expect(page.getByText("We don't have this product in our verified database yet but you can notify us by filling the form below.")).toBeVisible();
   await expect(page.getByText(/does not mean it is fake/).first()).toBeVisible();
   await expect(page.getByTestId("result-hero")).toHaveCount(0); // a dedicated page, not a verdict screen
+  // The inspection summary still helps: what was read, what wasn't (neutral), and that authenticity isn't established.
+  const summary = page.getByTestId("inspection-summary");
+  await expect(summary).toBeVisible();
+  await expect(page.getByTestId("inspection-note")).toHaveText("We couldn't match this product to a supported catalogue entry, so its authenticity has not been established.");
+  await expect(summary.locator('[data-detail="product_identity"]')).toHaveAttribute("data-state", "captured");
+  await expect(summary.locator('[data-detail="manufacturer"]')).toHaveAttribute("data-state", "captured");
+  await expect(summary.locator('[data-state]:not([data-state="captured"]) svg')).toHaveCount(0); // no red icons for unavailable details
+  await expect(summary).not.toContainText(/fake|counterfeit|suspicious/i);
   // Focused on the supplied design: no Report link or verification ID added under the form.
   await expect(page.getByTestId("report-link")).toHaveCount(0);
   await expect(page.getByText(/Verification Id/i)).toHaveCount(0);
@@ -94,9 +108,34 @@ test("unsupported product → Product not found → notify us (validation, prefi
   // Email-verified user: their email is prefilled (and editable).
   await expect(page.getByTestId("request-email")).toHaveValue(email);
 
-  // Validation: nothing is sent until the form is valid.
+  // Prefilled from the scan (no new upload, no new AI call): the name and the legal manufacturer as read from the
+  // packaging, and the clearest product photo (the confirmed front), shown as a preview.
+  await expect(page.getByTestId("request-product")).toHaveValue("Unlisted Brand Mystery Cream 50 ml");
+  await expect(page.getByTestId("request-manufacturer")).toHaveValue("Mystery Labs Ltd");
+  const scanPhoto = page.getByTestId("request-scan-photo");
+  await expect(scanPhoto).toBeVisible();
+  await expect.poll(() => page.getByTestId("request-scan-photo-img").evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+  const photoSrc = await page.getByTestId("request-scan-photo-img").getAttribute("src");
+  expect(photoSrc).toMatch(/^\/api\/scans\/[0-9a-f-]{36}\/images\/[0-9a-f-]{36}$/); // owner-only route, never a public URL
+  // Removing it is the person's choice; it survives a refresh until then (stored on the scan, not in the browser).
+  await page.getByTestId("request-scan-photo-remove").click();
+  await expect(scanPhoto).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("request-scan-photo")).toBeVisible();
+  await expect(page.getByTestId("request-product")).toHaveValue("Unlisted Brand Mystery Cream 50 ml");
+  // Replace: the person's own photo takes the scan photo's place.
+  const pick = page.waitForEvent("filechooser");
+  await page.getByTestId("request-scan-photo-replace").click();
+  await (await pick).setFiles(UNKNOWN);
+  await expect(page.getByTestId("request-scan-photo")).toHaveCount(0);
+  await expect(page.getByTestId("request-files").locator("li")).toHaveCount(1);
+  await page.reload(); // back to the prefilled state for the rest of the flow
+  await expect(page.getByTestId("request-scan-photo")).toBeVisible();
+
+  // Validation: nothing is sent until the form is valid (prefilled fields stay editable).
   let posts = 0;
   page.on("request", (r) => { if (r.method() === "POST" && /\/request$/.test(r.url())) posts++; });
+  await page.getByTestId("request-product").fill("");
   await page.getByTestId("request-submit").click();
   await expect(page.getByTestId("request-product-error")).toBeVisible();
   await expect(page.getByTestId("request-product")).toBeFocused();
@@ -110,6 +149,7 @@ test("unsupported product → Product not found → notify us (validation, prefi
   expect(posts).toBe(0);
   await page.getByTestId("request-email").fill(email);
   await page.getByTestId("request-manufacturer").fill("Mystery Labs");
+  await expect(page.getByTestId("request-product")).toHaveValue("Mystery Cream 50 ml"); // the person's corrections stay
 
   // Optional extra photos: file rows with a remove button; wrong types are refused on the device.
   await page.getByTestId("request-file-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
@@ -122,13 +162,16 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await page.getByTestId("request-upload").click();
   await (await chooser).setFiles(UNKNOWN);
   await expect(page.getByTestId("request-files").locator("li")).toHaveCount(1);
+  await expect(page.getByTestId("request-scan-photo")).toBeVisible(); // extras are added alongside the scan photo
   await page.screenshot({ path: "test-results/screens/desktop-product-not-found-form.png", fullPage: true });
 
+  const before = requestFiles();
   const sent = page.waitForResponse((r) => r.request().method() === "POST" && /\/request$/.test(r.url()));
   await page.getByTestId("request-submit").click();
   const res = await sent;
   expect(res.status()).toBe(201);
   expect(res.request().headers()["content-type"]).toMatch(/multipart\/form-data/);
+  expect(requestFiles() - before, "the kept scan photo (copied server-side) + the one extra photo").toBe(2);
 
   // Thank-you state replaces the form (and the page heading) + Spot the original promo.
   await expect(page.getByTestId("request-done")).toContainText("Thank you for your submission.");
@@ -180,5 +223,10 @@ test("another user can't report or request on a scan they don't own", async ({ p
   expect(req.status()).toBe(404);
   await other.goto(`/report/${scanId}`);
   await expect(other.getByTestId("report-form")).toHaveCount(0);
+  // The owner's scan photos (used to prefill the request form) are owner-only.
+  await page.goto(url);
+  const ids = await page.evaluate(() => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src") ?? "").filter((s) => /\/api\/scans\/.+\/images\//.test(s)));
+  expect(ids.length).toBeGreaterThan(0);
+  for (const src of ids) expect((await other.request.get(src)).status(), src).toBe(404);
   await ctx.close();
 });

@@ -7,6 +7,7 @@ import { DeleteProductButton } from "../../DeleteProductButton";
 import { EmptyState, PageHeader, Section, StatusBadge, TechnicalDetails } from "../../components";
 import { Flash } from "../../Flash";
 import { ProductNameFields } from "../../ProductNameFields";
+import { AiAssist } from "../../AiAssist";
 import { ReferenceFields } from "../../ReferenceFields";
 import { SubmitButton, UploadForm } from "../../UploadForm";
 import styles from "../../admin.module.css";
@@ -57,6 +58,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
       {staff.isAdmin && adding && (
         <section id="add-product" aria-label="Add product" data-testid="add-product">
           <UploadForm action={addProduct} className={styles.simpleForm} testId="add-product-form">
+            <AiAssist />
             <fieldset className={styles.formBlock}>
               <legend>Product</legend>
               <div className={styles.form}>
@@ -69,6 +71,10 @@ export default async function Products({ searchParams }: { searchParams: Promise
                 <label className={styles.field}>Manufacturer
                   <input name="manufacturer" type="text" className={styles.input} required minLength={2} maxLength={160} autoComplete="off" placeholder="Enter manufacturer" data-testid="new-manufacturer" /></label>
                 <label className={styles.field}>Market · optional<input name="market" className={styles.input} maxLength={60} placeholder="Nigeria" data-testid="new-market" /></label>
+                <label className={styles.field}>Variant / flavour · optional<span className={styles.hint}>e.g. Vanilla — part of the product&rsquo;s identity</span>
+                  <input name="variantName" className={styles.input} maxLength={80} autoComplete="off" data-testid="new-variant" /></label>
+                <label className={styles.field}>Barcode number · optional<span className={styles.hint}>Not required to identify the product</span>
+                  <input name="barcode" className={styles.input} inputMode="numeric" maxLength={14} pattern="[0-9 ]{8,16}" autoComplete="off" data-testid="new-barcode" /></label>
               </div>
             </fieldset>
             <ReferenceFields />

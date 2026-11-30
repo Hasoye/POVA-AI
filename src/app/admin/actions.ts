@@ -7,6 +7,7 @@ import { anomalyTitle, EVIDENCE_SOURCES, isTrustedSource, productNameParts, SOUR
 import { buildReferenceUploads, missingRequiredViews, PROVENANCE_KIND_FIELD, PROVENANCE_UPLOAD_FIELD, REFERENCE_VIEWS, uploadField, uploadFieldsFromForm, viewLabel, type ReferenceUploads, type ReferenceView } from "@/lib/references/intake";
 import { attachUploads, readyVerifier } from "@/lib/server/reference-uploads";
 import { finalPathFor } from "@/lib/references/upload-token";
+import { expiryBeforeManufacture, parsePackDate, type DatePrecision } from "@/lib/references/dates";
 import { buildEvidenceUploads } from "@/lib/intelligence/evidence-uploads";
 import { RulesSchema } from "@/lib/verification/rules";
 import { openRequestGroups } from "./queries";
@@ -14,6 +15,9 @@ import { adminErrorMessage, requireAdmin, requireStaff, StaffFacingError, type S
 import { auth } from "@/lib/server/auth";
 import { asUser, type Tx } from "@/lib/server/db";
 import { storage } from "@/lib/server/storage";
+import { checkReference, consistencyFor, photoFingerprint, referencePhotos, saveCheck, verifyReading } from "@/lib/server/reference-ai";
+import { aiServiceStatus } from "@/lib/server/ai-guard";
+import { validGtin } from "@/lib/references/extraction";
 
 /**
  * Admin mutations (PRD §40). Next.js server actions are POST-only with an Origin check (CSRF).
@@ -108,26 +112,51 @@ const back = (path: string, key: "ok" | "error", msg: string) => `${path}${path.
 
 /** Source, batch and evidence fields shared by every reference form (ReferenceFields). */
 /** Every source / evidence field is optional. A blank source is stored as "Other · Not recorded" (never trusted). */
+const PRECISION = z.enum(["day", "month"]);
 const ReferenceDetails = z.object({
   sourceType: SOURCE.optional(), sourceName: z.string().min(1).max(160).optional(), sourceUrl: z.string().url().optional(),
   acquisitionMethod: z.string().max(300).optional(), acquiredAt: DATE.optional(), region: z.string().max(60).optional(), notes: z.string().max(2000).optional(),
-  batchLot: z.string().max(80).optional(), manufacturedOn: DATE.optional(), expiresOn: DATE.optional()
+  batchLot: z.string().max(80).optional(), manufacturedOn: DATE.optional(), expiresOn: DATE.optional(),
+  /** Source precision of the dates above ("month" = only month and year were printed; the stored day is the 1st). */
+  manufacturedPrecision: PRECISION.optional(), expiryPrecision: PRECISION.optional()
 });
 type ReferenceDetails = z.infer<typeof ReferenceDetails>;
-const referenceDetailsFrom = (fd: FormData) => ({
-  sourceType: s(fd, "sourceType"), sourceName: s(fd, "sourceName"), sourceUrl: s(fd, "sourceUrl"),
-  acquisitionMethod: s(fd, "acquisitionMethod"), acquiredAt: s(fd, "acquiredAt"), region: s(fd, "region"), notes: s(fd, "notes"),
-  batchLot: s(fd, "batchLot"), manufacturedOn: s(fd, "manufacturedOn"), expiresOn: s(fd, "expiresOn")
-});
+/** Batch dates as typed or as printed ("08/2026", "15/08/2026", "AUG 2026"…), kept at their precision. */
+const referenceDetailsFrom = (fd: FormData) => {
+  const made = parsePackDate(s(fd, "manufacturedOn"));
+  const exp = parsePackDate(s(fd, "expiresOn"));
+  return {
+    sourceType: s(fd, "sourceType"), sourceName: s(fd, "sourceName"), sourceUrl: s(fd, "sourceUrl"),
+    acquisitionMethod: s(fd, "acquisitionMethod"), acquiredAt: s(fd, "acquiredAt"), region: s(fd, "region"), notes: s(fd, "notes"),
+    batchLot: s(fd, "batchLot"),
+    manufacturedOn: made && made !== "invalid" ? made.iso : made === "invalid" ? "invalid" : undefined,
+    expiresOn: exp && exp !== "invalid" ? exp.iso : exp === "invalid" ? "invalid" : undefined,
+    manufacturedPrecision: made && made !== "invalid" ? made.precision : undefined,
+    expiryPrecision: exp && exp !== "invalid" ? exp.precision : undefined
+  };
+};
 /** Friendly, field-level messages for the reference fields (no raw schema paths). */
 function referenceDetailsProblem(d: Record<string, string | undefined>): string | null {
   if (d.sourceType && !SOURCE.safeParse(d.sourceType).success) return "Choose a valid source type.";
   if ((d.sourceName?.length ?? 0) > 160) return "The source name is too long.";
   if (d.sourceUrl && !z.string().url().safeParse(d.sourceUrl).success) return "Enter a valid source link, starting with https://";
   if ((d.batchLot?.length ?? 0) > 80) return "The batch / lot number is too long.";
-  for (const k of ["manufacturedOn", "expiresOn"] as const) if (d[k] && !DATE.safeParse(d[k]).success) return "Enter valid dates.";
-  if (d.manufacturedOn && d.expiresOn && d.expiresOn < d.manufacturedOn) return "The expiry date must be on or after the manufacture date.";
+  if (d.manufacturedOn === "invalid") return "Enter the manufacture date as printed, e.g. 08/2026 or 15/08/2026.";
+  if (d.expiresOn === "invalid") return "Enter the expiry date as printed, e.g. 08/2028 or 15/08/2028.";
+  const at = (iso?: string, p?: string) => (iso ? { iso, precision: (p ?? "day") as DatePrecision } : null);
+  if (expiryBeforeManufacture(at(d.manufacturedOn, d.manufacturedPrecision), at(d.expiresOn, d.expiryPrecision))) return "The expiry date must be on or after the manufacture date.";
   return null;
+}
+
+/** Records the source precision of a reference's batch dates (only "month" is stored; a full date needs nothing). */
+async function setDatePrecision(tx: Tx, referenceId: string, d: Pick<ReferenceDetails, "manufacturedOn" | "expiresOn" | "manufacturedPrecision" | "expiryPrecision">, fresh = false) {
+  if (!fresh) await tx`delete from public.reference_feature_values where reference_id = ${referenceId} and feature_key in ('manufactured_precision', 'expiry_precision')`;
+  if (d.manufacturedOn && d.manufacturedPrecision === "month") {
+    await tx`insert into public.reference_feature_values (reference_id, feature_key, value) values (${referenceId}, 'manufactured_precision', ${tx.json("month")})`;
+  }
+  if (d.expiresOn && d.expiryPrecision === "month") {
+    await tx`insert into public.reference_feature_values (reference_id, feature_key, value) values (${referenceId}, 'expiry_precision', ${tx.json("month")})`;
+  }
 }
 
 /**
@@ -169,6 +198,7 @@ async function insertReference(tx: Tx, staff: Staff, packagingVersionId: string,
     values (${packagingVersionId}, ${src?.id ?? null}, 'pending', ${d.acquisitionMethod ?? null}, ${d.acquiredAt ?? null}, ${d.region ?? null}, ${staff.userId}, ${d.notes ?? null},
             ${d.batchLot ?? null}, ${d.manufacturedOn ?? null}, ${d.expiresOn ?? null}) returning id`;
   if (!ref) throw new Error("insert failed");
+  await setDatePrecision(tx, ref.id, d, true);
   for (const photo of uploads.photos) {
     await tx`insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values (${ref.id}, ${photo.path}, ${photo.view}, 'image/jpeg', ${photo.bytes})`;
   }
@@ -194,12 +224,18 @@ export async function addProduct(fd: FormData) {
   const category = CATEGORY.safeParse(s(fd, "category"));
   const manufacturer = (s(fd, "manufacturer") ?? "").replace(/\s+/g, " ");
   const market = s(fd, "market");
+  // Optional identity details (often filled from the AI reading, always confirmed by the admin): flavour / formulation
+  // and the barcode number. A variant name makes "Vanilla" and "Strawberry" of the same size distinct products.
+  const variantName = (s(fd, "variantName") ?? "").replace(/\s+/g, " ") || "Standard";
+  const barcode = s(fd, "barcode")?.replace(/\s+/g, "");
   if (full.length < 2 || full.length > 160) fail("Enter the product name as printed on the pack.");
   if (!parts.brand || parts.brand.length > 120) fail("Enter the brand.");
   if (!parts.size || parts.size.length > 40) fail("Enter the size, e.g. 400 ml.");
   if (!category.success) fail("Choose a category.");
   if (manufacturer.length < 2 || manufacturer.length > 160) fail("Enter the manufacturer.");
   if (market && market.length > 60) fail("The market is too long.");
+  if (variantName.length > 80) fail("The variant name is too long.");
+  if (barcode && !validGtin(barcode)) fail("That barcode number isn't valid — check the digits (8, 12, 13 or 14).");
   const raw = { ...referenceDetailsFrom(fd), region: market };
   const problem = referenceDetailsProblem(raw);
   if (problem) fail(problem);
@@ -208,10 +244,10 @@ export async function addProduct(fd: FormData) {
   const hooks = newHooks();
   await runTo(requireAdmin, errorBack, async (tx, staff) => {
     const uploads = await verifiedUploads(tx, fd, staff, hooks);
-    // A brand + name + size that already exists would make scan identification ambiguous.
+    // A brand + name + size (+ variant) that already exists would make scan identification ambiguous.
     const [dupe] = await tx<{ id: string }[]>`
       select v.id from public.product_variants v join public.products p on p.id = v.product_id
-      where lower(p.brand) = lower(${parts.brand}) and lower(p.name) = lower(${parts.name})
+      where lower(p.brand) = lower(${parts.brand}) and lower(p.name) = lower(${parts.name}) and lower(v.name) = lower(${variantName})
         and lower(replace(v.net_content, ' ', '')) = lower(replace(${parts.size}, ' ', '')) limit 1`;
     if (dupe) throw new StaffFacingError("This product is already in Products. Open it and use “Add updated version” for new packaging.");
     // Typed as plain text: reuse an existing manufacturer whose name matches ignoring case and spacing.
@@ -220,12 +256,24 @@ export async function addProduct(fd: FormData) {
     let [p] = await tx<{ id: string }[]>`select id from public.products where manufacturer_id = ${m?.id ?? null} and lower(brand) = lower(${parts.brand}) and lower(name) = lower(${parts.name}) limit 1`;
     p ??= (await tx<{ id: string }[]>`insert into public.products (manufacturer_id, brand, name, category) values (${m?.id ?? null}, ${parts.brand}, ${parts.name}, ${category.data ?? "other"}) returning id`)[0];
     const [v] = await tx<{ id: string }[]>`insert into public.product_variants (product_id, name, net_content, packaging_type, region)
-      values (${p?.id ?? null}, ${"Standard"}, ${parts.size}, ${"other_unknown"}, ${market ?? null}) returning id`;
+      values (${p?.id ?? null}, ${variantName}, ${parts.size}, ${"other_unknown"}, ${market ?? null}) returning id`;
     if (!v) throw new Error("insert failed");
+    if (barcode) {
+      const [taken] = await tx<{ id: string }[]>`select id from public.product_identifiers where value = ${barcode} limit 1`;
+      if (taken) throw new StaffFacingError("That barcode number is already registered to another product.");
+      await tx`insert into public.product_identifiers (variant_id, kind, value) values (${v.id}, 'gtin', ${barcode})`;
+    }
     const [pv] = await tx<{ id: string }[]>`insert into public.packaging_versions (variant_id, label, state, region)
       values (${v.id}, ${"Current design"}, 'current', ${market ?? null}) returning id`;
     if (!pv) throw new Error("insert failed");
-    await insertReference(tx, staff, pv.id, details, uploads);
+    const refId = await insertReference(tx, staff, pv.id, details, uploads);
+    // The AI reading made while filling in the form (signed by this server, for these exact photos) is kept as the
+    // reference's consistency check — an observation stored apart from the confirmed details, so the photos aren't
+    // sent again. A reading of other photos is simply ignored.
+    const reading = verifyReading(s(fd, "aiReading"), staff.userId);
+    if (reading && reading.f === photoFingerprint(await referencePhotos(tx, refId))) {
+      await saveCheck(tx, refId, { fingerprint: reading.f, extraction: reading.x, at: new Date(reading.at).toISOString(), by: staff.userId, model: reading.m, source: "registration" });
+    }
     return { back: `/admin/variants/${v.id}`, msg: "Product saved. Its reference is Pending — check the photos, then verify it." };
   }, hooks);
 }
@@ -268,19 +316,31 @@ export async function updateProduct(fd: FormData) {
 
   const hooks = newHooks();
   await runTo(requireAdmin, `${page}?edit=1`, async (tx, staff) => {
-    const [v] = await tx<{ product_id: string }[]>`select product_id from public.product_variants where id = ${variantId.data}`;
+    const [v] = await tx<{ product_id: string; brand: string; name: string; net: string; variant: string }[]>`
+      select v.product_id, p.brand, p.name, v.net_content as net, v.name as variant from public.product_variants v join public.products p on p.id = v.product_id where v.id = ${variantId.data}`;
     if (!v) throw new StaffFacingError("That product no longer exists.");
     const [dupe] = await tx<{ id: string }[]>`
       select v.id from public.product_variants v join public.products p on p.id = v.product_id
       where v.id <> ${variantId.data} and lower(p.brand) = lower(${parts.brand}) and lower(p.name) = lower(${parts.name})
+        and lower(v.name) = lower(${(s(fd, "variantName") ?? "").replace(/\s+/g, " ") || "Standard"})
         and lower(replace(v.net_content, ' ', '')) = lower(replace(${parts.size}, ' ', '')) limit 1`;
-    if (dupe) throw new StaffFacingError("Another product already has this name and size.");
+    if (dupe) throw new StaffFacingError("Another product already has this name, variant and size.");
     let [m] = await tx<{ id: string }[]>`select id from public.manufacturers where lower(regexp_replace(btrim(name), '\\s+', ' ', 'g')) = lower(${manufacturer}) order by created_at limit 1`;
     m ??= (await tx<{ id: string }[]>`insert into public.manufacturers (name) values (${manufacturer}) returning id`)[0];
     await tx`update public.products set manufacturer_id = ${m?.id ?? null}, brand = ${parts.brand}, name = ${parts.name}, category = ${category.data ?? "other"} where id = ${v.product_id}`;
-    await tx`update public.product_variants set net_content = ${parts.size}, region = ${market ?? null} where id = ${variantId.data}`;
+    const variantName = (s(fd, "variantName") ?? "").replace(/\s+/g, " ") || "Standard";
+    if (variantName.length > 80) throw new StaffFacingError("The variant name is too long.");
+    await tx`update public.product_variants set net_content = ${parts.size}, region = ${market ?? null}, name = ${variantName} where id = ${variantId.data}`;
 
     let note = "";
+    // Identity changed (brand, name, size or variant): every trusted reference was approved against the OLD details,
+    // so each is reopened for review (audited by the status guard) and must be checked and verified again.
+    const k = (x: string) => x.toLowerCase().replace(/\s+/g, "");
+    if (k(v.brand) !== k(parts.brand) || k(v.name) !== k(parts.name) || k(v.net) !== k(parts.size) || k(v.variant) !== k(variantName)) {
+      const reopened = await tx`update public.genuine_references r set status = 'reviewed' from public.packaging_versions pv
+        where pv.id = r.packaging_version_id and pv.variant_id = ${variantId.data} and r.status = 'verified' returning r.id`;
+      if (reopened.length) note += ` The product's identity changed, so ${reopened.length === 1 ? "its trusted reference needs" : `its ${reopened.length} trusted references need`} checking and verifying again.`;
+    }
     if (refId) {
       const [ref] = await tx<RefRow[]>`
         select r.id, r.status::text as status, r.packaging_version_id, s.source_type::text as source_type, s.name as source_name,
@@ -304,12 +364,17 @@ export async function updateProduct(fd: FormData) {
       const newName = details.sourceName ?? SOURCE_NOT_RECORDED;
       const sourceChanged = newType !== ref.source_type || newName !== ref.source_name;
       const photosChanged = uploads.photos.length > 0 || !!uploads.provenance;
-      const batchChanged = (details.batchLot ?? null) !== ref.batch_lot || (details.manufacturedOn ?? null) !== ref.manufactured_on || (details.expiresOn ?? null) !== ref.expires_on;
+      const precisions = new Map((await tx<{ feature_key: string; value: string }[]>`
+        select feature_key, value #>> '{}' as value from public.reference_feature_values where reference_id = ${ref.id} and feature_key in ('manufactured_precision', 'expiry_precision')`).map((r) => [r.feature_key, r.value]));
+      const precisionChanged = (details.manufacturedOn ? details.manufacturedPrecision ?? "day" : null) !== (ref.manufactured_on ? precisions.get("manufactured_precision") ?? "day" : null)
+        || (details.expiresOn ? details.expiryPrecision ?? "day" : null) !== (ref.expires_on ? precisions.get("expiry_precision") ?? "day" : null);
+      const batchChanged = precisionChanged || (details.batchLot ?? null) !== ref.batch_lot || (details.manufacturedOn ?? null) !== ref.manufactured_on || (details.expiresOn ?? null) !== ref.expires_on;
 
       if (editable || (!photosChanged && !sourceChanged)) {
         // In place: not yet trusted, or only descriptive batch / date corrections on a trusted reference.
         if (batchChanged) {
           await tx`update public.genuine_references set batch_lot = ${details.batchLot ?? null}, manufactured_on = ${details.manufacturedOn ?? null}, expires_on = ${details.expiresOn ?? null} where id = ${ref.id}`;
+          await setDatePrecision(tx, ref.id, details);
         }
         if (editable && sourceChanged) {
           const [src] = await tx<{ id: string }[]>`insert into public.reference_sources (source_type, name, url, country_region) values (${newType}, ${newName}, ${details.sourceUrl ?? null}, ${market ?? null}) returning id`;
@@ -344,6 +409,7 @@ export async function updateProduct(fd: FormData) {
         const [nref] = await tx<{ id: string }[]>`insert into public.genuine_references (packaging_version_id, source_id, status, country_region, uploaded_by, batch_lot, manufactured_on, expires_on)
           values (${ref.packaging_version_id}, ${src?.id ?? null}, 'pending', ${market ?? null}, ${staff.userId}, ${details.batchLot ?? null}, ${details.manufacturedOn ?? null}, ${details.expiresOn ?? null}) returning id`;
         if (!nref) throw new Error("insert failed");
+        await setDatePrecision(tx, nref.id, details, true);
         const copies: { bucket: "reference-assets" | "reference-provenance"; path: string }[] = [];
         hooks.onError.push(async () => {
           for (const c of copies) await storage().remove(c.bucket, [c.path]).catch(() => undefined);
@@ -536,6 +602,22 @@ export async function addReferencePhotos(fd: FormData) {
   }, hooks);
 }
 
+/** "Check photos": an AI reading of a reference's photos, stored and compared with the product details. Never approves. */
+export async function checkReferenceConsistency(fd: FormData) {
+  const d = z.object({ id: uuid, back: z.string().startsWith("/admin") }).parse({ id: s(fd, "id"), back: s(fd, "back") });
+  await run(requireAdmin, d.back, async (tx, staff) => {
+    const [ref] = await tx<{ status: string }[]>`select status::text as status from public.genuine_references where id = ${d.id}`;
+    if (!ref) throw new StaffFacingError("That reference no longer exists.");
+    if (!["pending", "reviewed"].includes(ref.status)) throw new StaffFacingError("Only references awaiting approval are checked here.");
+    const r = await checkReference(tx, staff, d.id);
+    if (!r.ok) throw new StaffFacingError(r.message);
+    const c = await consistencyFor(tx, d.id);
+    return c.report?.blocked ? "Photos checked: some details don't match the product — see below."
+      : c.report?.summary === "nothing_readable" ? "Photos checked: no details could be read. Compare them yourself before verifying."
+      : c.report?.summary === "needs_attention" ? "Photos checked: please look at the highlighted details." : "Photos checked: the details match the product.";
+  });
+}
+
 export async function reviewReference(fd: FormData) {
   const d = z.object({ id: uuid, back: z.string().startsWith("/admin"), to: z.enum(["reviewed", "verified", "rejected", "archived"]), method: z.string().max(300).optional() })
     .parse({ id: s(fd, "id"), back: s(fd, "back"), to: s(fd, "to"), method: s(fd, "method") });
@@ -548,6 +630,25 @@ export async function reviewReference(fd: FormData) {
       const missing = missingRequiredViews(views);
       if (missing.length) {
         throw new StaffFacingError(`Complete the required product photos before verifying this reference. Missing: ${missing.map((v) => viewLabel(v)).join(", ")}.`);
+      }
+      // Consistency guard: the photos must have been compared with the CURRENT product details (an AI reading of the
+      // exact current photos, compared deterministically), and no material conflict may remain — e.g. photos of a
+      // 1 kg Vanilla pack can't become the trusted reference of a 700 g Instant Milk variant. Only if the AI service is
+      // unavailable may staff record that they compared every detail themselves (audited). AI never verifies anything.
+      const c = await consistencyFor(tx, d.id);
+      if (c.report?.blocked && !c.stale) {
+        const what = c.report.items.filter((i) => i.material).map((i) => `${i.label}: ${i.note}`).join(" ");
+        throw new StaffFacingError(`These photos don't match the product details. ${what} Correct the product details or replace the photos, then check again.`);
+      }
+      if (!c.check || c.stale) {
+        const manual = s(fd, "manualCheck") === "confirmed";
+        const service = manual ? await aiServiceStatus().catch(() => ({ state: "unavailable" as const })) : null;
+        if (!manual || service?.state === "available") {
+          throw new StaffFacingError(c.stale ? "The photos changed since they were checked. Check them against the product details again before verifying."
+            : "Check the photos against the product details before verifying.");
+        }
+        await tx`insert into public.reference_feature_values (reference_id, feature_key, value)
+                 values (${d.id}, 'manual_consistency_check', ${tx.json({ by: staff.userId, at: new Date().toISOString(), fingerprint: photoFingerprint(await referencePhotos(tx, d.id)) })})`;
       }
       // A reference saved without a (trusted) source can't be verified as it stands — the database guard refuses it.
       // Staff may state the trusted source as part of verifying; it is recorded as a new source row (audited) in the

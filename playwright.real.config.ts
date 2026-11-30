@@ -1,3 +1,4 @@
+import { chromePath } from "./tests/e2e/support/fake-camera";
 import { defineConfig, devices } from "@playwright/test";
 
 /** Real-services e2e. Runs against E2E_BASE_URL (deployed preview) or a locally started server. */
@@ -10,7 +11,7 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
     baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3200",
-    launchOptions: { executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome" },
+    launchOptions: { executablePath: chromePath() },
     trace: "retain-on-failure"
   }
 });

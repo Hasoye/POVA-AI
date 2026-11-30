@@ -55,6 +55,7 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
   - **Email:** users who verified by email get their account email prefilled. They may edit it for this request. Phone-verified users may enter one. It is stored per request in `product_verification_requests.notify_email` (format-checked in the DB) and is used only to tell them when the product is added. It does not change the account's contact details.
   - **Photos:** the original scan photos stay associated automatically (the request links to the scan). Up to 3 optional additional product photos (JPEG/PNG/WebP, 10 MB each) can be supplied. They are re-encoded server-side and stored privately in the `request-images` bucket, with one row each in `product_verification_request_images`. RLS lets only the requester and staff read them; users can't write the rows directly. Photos with no matching row are removed by `storage:purge`.
   - **Scope:** this applies only to Product Not Found notification requests (`POST /api/scans/:id/request`). It does not redefine product reports, the verification engine, or any review / manual-review workflow. Those keep their existing rules, and how reviewers use these extras is decided when that workflow is built.
+- **Prefill (2026-11-25):** the form opens with what the scan already read — product name (brand + name + size as printed, only when a product name was read), the legal manufacturer (never the brand; empty if not printed) and the clearest usable scan photo (a confirmed front first), shown as a preview and removable/replaceable. Computed server-side from the stored scan for its owner only (`requestPrefill`), so it survives navigation, refresh and the verification step; no new AI call. A kept scan photo is sent by id and copied server-side into `request-images` (scan photos are purged after the retention period; the request keeps its copy). Prefilled values are initial values only; the person's edits are never overwritten.
 - **Retry:** a poor photo is a fixable issue. The checklist comes from one shared function, `retryChecklist` (what failed → what's still needed → keep labels visible). Mobile shows the bottom sheet after 2 unusable captures in a row; the first one keeps the inline pill. Desktop shows the retry card in place of the retake row. A scan that fails to start or to finish shows a retry page and starts a fresh scan.
 - **"Spot the original"** promo on the thank-you state: "Play now" is inert until the game page exists, like the nav's "Play game".
 
@@ -124,3 +125,42 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
 - **Add product** (`createProductGuided`, admin only) creates or reuses the manufacturer and product, then creates the variant and its first packaging version in one transaction. These are the same rows the separate forms create.
 - **Continue reference** (`addReferencePhotos`, staff) adds photos only for views not yet captured, only on references awaiting approval. It never replaces a captured view or changes a trusted, rejected or archived reference.
 - Intelligence stays a first-class MVP area: patterns show their trust level ("not used against products" until Corroborated or Confirmed); anomalies show scans, independent users, first and last seen, and the review threshold from `system_config`.
+
+## Scanner initialisation & session resilience (2026-11-27, Phase 31.1)
+- **The scan is created when the person starts** (Start scan, or the first gallery photo), not when the scanner
+  opens. Reason: a real iPhone session reloaded `/scan` repeatedly; every load created a scan until the scan-creation
+  limit (20/hour per client) answered "Too many attempts". The limit itself is unchanged.
+- **Reloads resume, they don't restart.** The active scan's id and session key live in sessionStorage (this tab only,
+  2 h); neither is a credential. Close scanner, "Start a new scan instead" and analysis end the session.
+- **A session key is not a credential.** A repeated key gets the scan back only from a requester who already has
+  access to it; otherwise 409 without the id. The pre-auth cookie is issued once, at creation.
+- **Scan-creation limit is explained, never retried automatically**, with the exact reset time from the fixed window.
+- **Proposed, not migrated — durable scan sessions.** The idempotency map is per server process. If several app
+  instances are ever deployed, or exact de-duplication across restarts matters, add a column
+  `scans.client_session_key uuid null` with a unique partial index on `(coalesce(user_id::text, pre_auth_token_hash),
+  client_session_key)` where status = 'capturing', and look the key up there before inserting. Not needed for the
+  current single-instance MVP; no migration was created or run in Phase 31.1.
+
+## Contextual instruction copy (2026-11-30, Phase 31.3)
+- Copy only; no change to capture, inspection, evidence or verification logic. Requests for a detail carry its usual
+  location as a suggestion: "Show manufacturer details (usually on the back)", "Show the product name (usually on the
+  front)" (once the front was seen but the name not read; a new surface is still "Show the front of the product"),
+  "Show the barcode (check the back or side)", "Show the expiry date (check the bottom or back)". "Bring … closer"
+  stays the wording for information already visible.
+- Low light: "Find better light or use the flashlight" when the device has a flashlight and it is off, otherwise
+  "Move somewhere brighter" (replaces "Move to a brighter spot" in the Phase 31.2 table below).
+- Not applicable today: the inspection has no separate batch-number, ingredients or net-weight requests (batch and
+  expiry are one objective; ingredients are only recorded), so those suggested phrases are not used.
+
+## Scanning guidance & recovery (2026-11-27, Phase 31.2)
+- Copy follows one plain table: "Show the front of the product", "Keep still for a moment", "Show the back of the
+  product", "Bring the product slightly closer", "Move the product slightly back", "Show another side", "Show the
+  barcode, if available", "Show the manufacturer details", "Show the expiry date", "Tilt the product slightly", "Move
+  to a brighter spot", "Photo captured", "Checking product details…", "Try taking a photo", "We need a clearer photo".
+- "Can't find the barcode?" is allowed only for the barcode. It is equivalent to the barcode attempts running out
+  (existing policy); it is recorded as "not found", never as "not printed". Identity, manufacturer and batch/expiry
+  can't be skipped. **Needs product-owner confirmation** if skipping should require at least one barcode attempt first.
+- An unreadable product (nothing read from 4 usable photos) is never verified automatically; finishing is an explicit
+  choice and can only produce "unable to verify".
+- The development AI stand-in recognises only the fictional fixtures and test colours; real packaging (e.g. the
+  White Oats test) yields valid but empty readings by design. It was not changed to "recognise" real products.

@@ -5,6 +5,7 @@ import { asUser } from "@/lib/server/db";
 import { UUID_RE } from "@/lib/server/http";
 import { CATEGORY_LABEL, day, isTrustedSource, label, SOURCE_NOT_RECORDED, sourceText, productReadiness, referenceCompleteness, REFERENCE_STATUS, status, VERSION_STATE_LABEL } from "@/lib/admin/presentation";
 import { provenanceLabel, REFERENCE_VIEWS, uploadField } from "@/lib/references/intake";
+import { formatPackDate, type DatePrecision } from "@/lib/references/dates";
 import { addExpectedFeature, addIdentifier, addReferencePhotos, addUpdatedVersion, createReference, setVariantSupported, updatePackagingVersionState, updateProduct } from "../../../actions";
 import { ProductNameFields } from "../../../ProductNameFields";
 import { imgUrl } from "../../../ui";
@@ -14,6 +15,10 @@ import { PhotoSlot } from "../../../PhotoSlot";
 import { ReferenceFields } from "../../../ReferenceFields";
 import { ReferenceMedia, type RefAsset, type RefProvenance } from "../../../ReferenceMedia";
 import { ReviewControls } from "../../../ReviewControls";
+import { ConsistencyPanel } from "../../../ConsistencyPanel";
+import { consistencyFor } from "@/lib/server/reference-ai";
+import { aiServiceStatus } from "@/lib/server/ai-guard";
+import type { ConsistencyReport } from "@/lib/references/consistency";
 import { SubmitButton, UploadForm } from "../../../UploadForm";
 import styles from "../../../admin.module.css";
 
@@ -23,6 +28,7 @@ type Version = { id: string; label: string; state: string; valid_from: Date | nu
 type Ref = {
   id: string; status: string; packaging_version_id: string; source_type: string; source_name: string; batch_lot: string | null; manufactured_on: Date | null;
   expires_on: Date | null; verification_method: string | null; verified_at: Date | null; assets: RefAsset[]; provenance: RefProvenance[];
+  made_precision: DatePrecision | null; expiry_precision: DatePrecision | null;
 };
 
 /** The version shown as "current": the newest Current one, otherwise the newest version of any state. */
@@ -48,6 +54,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       refs: await tx<Ref[]>`
         select r.id, r.status::text as status, r.packaging_version_id, s.source_type::text as source_type, s.name as source_name, r.batch_lot, r.manufactured_on, r.expires_on,
                r.verification_method, r.verified_at,
+               (select f.value #>> '{}' from public.reference_feature_values f where f.reference_id = r.id and f.feature_key = 'manufactured_precision' order by f.created_at desc limit 1) as made_precision,
+               (select f.value #>> '{}' from public.reference_feature_values f where f.reference_id = r.id and f.feature_key = 'expiry_precision' order by f.created_at desc limit 1) as expiry_precision,
                coalesce((select json_agg(json_build_object('path', a.storage_path, 'view', a.view) order by a.created_at) from public.reference_assets a where a.reference_id = r.id), '[]') as assets,
                coalesce((select json_agg(json_build_object('path', e.storage_path, 'kind', e.kind) order by e.created_at) from public.reference_provenance_assets e where e.reference_id = r.id), '[]') as provenance
         from public.genuine_references r join public.packaging_versions pv on pv.id = r.packaging_version_id join public.reference_sources s on s.id = r.source_id
@@ -58,6 +66,15 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
     };
   });
   if (!d) notFound();
+  // Photo check for references awaiting approval (stored AI reading vs the CURRENT details; reads no new AI request).
+  const checks = new Map<string, { report: ConsistencyReport | null; stale: boolean; checked: boolean }>();
+  await asUser(staff.userId, async (tx) => {
+    for (const r of d.refs.filter((x) => OPEN.has(x.status))) {
+      const c = await consistencyFor(tx, r.id);
+      checks.set(r.id, { report: c.report, stale: c.stale, checked: !!c.check });
+    }
+  });
+  const aiAvailable = (await aiServiceStatus().catch(() => ({ state: "unavailable" }))).state === "available";
   const sp = await searchParams;
   const back = `/admin/variants/${id}`;
   const editing = staff.isAdmin && sp.edit === "1";
@@ -113,7 +130,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </details>
         )}
         <ul className={styles.refList}>
-          {currentRefs.map((r) => <ReferenceCard key={r.id} r={r} back={back} />)}
+          {currentRefs.map((r) => <ReferenceCard key={r.id} r={r} back={back} check={checks.get(r.id)} aiAvailable={aiAvailable} isAdmin={staff.isAdmin} />)}
         </ul>
       </section>
 
@@ -198,7 +215,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
 }
 
 /** One reference: labelled photos, batch / expiry, source, proof-of-purchase status, verification status and actions. */
-function ReferenceCard({ r, back }: { r: Ref; back: string }) {
+function ReferenceCard({ r, back, check, aiAvailable, isAdmin }: { r: Ref; back: string; check?: { report: ConsistencyReport | null; stale: boolean; checked: boolean }; aiAvailable: boolean; isAdmin: boolean }) {
   const comp = referenceCompleteness(r.assets.map((a) => a.view));
   const open = OPEN.has(r.status);
   const have = new Set(r.assets.map((a) => a.view));
@@ -213,7 +230,7 @@ function ReferenceCard({ r, back }: { r: Ref; back: string }) {
       <ReferenceMedia assets={r.assets} provenance={r.provenance} />
       <dl className={styles.facts}>
         <div><dt>Batch / lot</dt><dd data-testid="reference-batch">{r.batch_lot ?? "—"}</dd></div>
-        <div><dt>Expiry</dt><dd>{r.expires_on ? day(r.expires_on) : "—"}{r.manufactured_on ? ` · made ${day(r.manufactured_on)}` : ""}</dd></div>
+        <div><dt>Expiry</dt><dd data-testid="reference-dates">{r.expires_on ? formatPackDate(r.expires_on, r.expiry_precision ?? "day") : "—"}{r.manufactured_on ? ` · made ${formatPackDate(r.manufactured_on, r.made_precision ?? "day")}` : ""}</dd></div>
         <div><dt>Source</dt><dd>{sourceText(r.source_name, r.source_type)}</dd></div>
         <div><dt>Proof of purchase</dt><dd>{r.provenance.length ? `On file · ${r.provenance.map((p) => provenanceLabel(p.kind)).join(", ")}` : "None"}</dd></div>
         {r.verification_method && <div><dt>Verified</dt><dd>{r.verification_method}{r.verified_at ? ` · ${day(r.verified_at)}` : ""}</dd></div>}
@@ -233,21 +250,24 @@ function ReferenceCard({ r, back }: { r: Ref; back: string }) {
           </UploadForm>
         </details>
       )}
+      {open && check && (
+        <ConsistencyPanel referenceId={r.id} back={back} editHref={`${back}?edit=1`} report={check.report} stale={check.stale} checked={check.checked} isAdmin={isAdmin} />
+      )}
       {open && (
         <div className={styles.cardFoot}>
-          <ReviewControls id={r.id} back={back} status={r.status} missingRequired={comp.missingRequired} sourceTrusted={isTrustedSource(r.source_type)} />
+          <ReviewControls id={r.id} back={back} status={r.status} missingRequired={comp.missingRequired} sourceTrusted={isTrustedSource(r.source_type)}
+            consistency={!check || !check.checked || check.stale ? (aiAvailable ? "needs_check" : "manual") : check.report?.blocked ? "blocked" : "ok"} />
         </div>
       )}
     </li>
   );
 }
 
-const isoDay = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 
 /** Edit product: the Add product form, prefilled. Photos already attached are kept unless replaced in their slot. */
 function EditProduct({ variantId, v, r }: {
   variantId: string;
-  v: { brand: string; product: string; net_content: string; region: string | null; category: string; manufacturer: string };
+  v: { brand: string; product: string; name: string; net_content: string; region: string | null; category: string; manufacturer: string };
   r?: Ref;
 }) {
   const photos: Record<string, string> = {};
@@ -271,13 +291,15 @@ function EditProduct({ variantId, v, r }: {
             <label className={styles.field}>Manufacturer
               <input name="manufacturer" type="text" className={styles.input} required minLength={2} maxLength={160} autoComplete="off" placeholder="Enter manufacturer" defaultValue={v.manufacturer} data-testid="edit-manufacturer" /></label>
             <label className={styles.field}>Market · optional<input name="market" className={styles.input} maxLength={60} defaultValue={v.region ?? ""} data-testid="edit-market" /></label>
+            <label className={styles.field}>Variant / flavour · optional<span className={styles.hint}>Changing it reopens trusted references</span>
+              <input name="variantName" className={styles.input} maxLength={80} defaultValue={v.name === "Standard" ? "" : v.name} data-testid="edit-variant" /></label>
           </div>
         </fieldset>
         {r && (
           <>
             {r.status === "verified" && <p className={styles.hint}>Photo or source changes create a new reference to verify.</p>}
             <ReferenceFields idPrefix="edit-" defaults={{
-              batchLot: r.batch_lot, manufacturedOn: isoDay(r.manufactured_on), expiresOn: isoDay(r.expires_on),
+              batchLot: r.batch_lot, manufacturedOn: formatPackDate(r.manufactured_on, r.made_precision ?? "day"), expiresOn: formatPackDate(r.expires_on, r.expiry_precision ?? "day"),
               sourceName: notRecorded ? "" : r.source_name, sourceType: notRecorded ? "" : r.source_type, photos, proof
             }} />
           </>

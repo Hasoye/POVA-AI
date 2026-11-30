@@ -1,7 +1,8 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { scanProgress, verificationEligibility, viewLabel, viewOf, type BarcodeNeed, type NextView, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type ScanProgress, type ViewKind } from "@/lib/scan/evidence";
+import { confirmsSurface, scanProgress, verificationEligibility, viewLabel, viewOf, type BarcodeNeed, type NextView, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type ScanProgress, type StructureConfidence, type Surface, type SurfaceObservation, type ViewKind } from "@/lib/scan/evidence";
 import { initialStages, STAGE_NOTES, viewsNote, type StageKey, type StageState } from "@/lib/scan/stages";
+import { attemptOutcome, IDLE_ATTEMPT_MS, type FrameDetails, type InspectionAttempt } from "@/lib/scan/inspection";
 import { scanImagePath, validateImageUpload } from "@/lib/security/upload";
 import type { ParsedAi } from "@/lib/verification/ai-output";
 import { verify } from "@/lib/verification/engine";
@@ -16,7 +17,11 @@ import type {
   ScanImage,
   VerificationResult
 } from "@/lib/verification/types";
-import { ai } from "./ai";
+import sharp from "sharp";
+import { matchCatalogue, sameQuantity, similarity, words, type CatalogueVariant, type MatchResult } from "@/lib/catalogue/matching";
+import { ai, type FrameAnalysis } from "./ai";
+import { publicAiError, type AiFailure, type PublicAiError } from "./ai-errors";
+import { frameBudgetLeft, guardedAnalyzeFrame, guardedCompare, noteDuplicatePrevented } from "./ai-guard";
 import { asService, asUser, type Tx } from "./db";
 import { serverEnv } from "./env";
 import { forModel, processImage } from "./image";
@@ -24,7 +29,6 @@ import { storage } from "./storage";
 
 export const PRE_AUTH_TTL_HOURS = 24; // docs/decisions.md #7
 const MAX_IMAGES_PER_SCAN = 24;
-const MAX_AI_ATTEMPTS = 3;
 const MAX_SCAN_IMAGES_TO_MODEL = 8;
 const MAX_REFERENCE_IMAGES = 6;
 /** Default when system_config 'intelligence.cluster_review_threshold' is absent (decision: 5 independent users). */
@@ -48,18 +52,27 @@ const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex
 /** Structured "what's still needed" for a rejected verification request. */
 export interface EvidenceRequired {
   missing: EvidenceItem[];
+  /** Required physical surfaces not yet confirmed (e.g. the back). */
+  missingSurfaces: (Surface | "another_view")[];
   barcodeNeededFor: BarcodeNeed | null;
   next: NextView | null;
 }
 
 export class ScanError extends Error {
   constructor(
-    public code: "not_found" | "forbidden" | "bad_state" | "invalid_upload" | "too_many_images" | "evidence_required",
+    public code: "not_found" | "forbidden" | "bad_state" | "invalid_upload" | "too_many_images" | "evidence_required" | PublicAiError,
     message?: string,
-    public required?: EvidenceRequired
+    public required?: EvidenceRequired,
+    /** AI failures only: safe diagnostic code and when to try again. */
+    public ai?: { diag: string; retryAfterSeconds: number | null }
   ) {
     super(message ?? code);
   }
+}
+
+/** An AI provider/budget failure as a public scan error (never a photo-quality message, never a verdict). */
+export function aiScanError(f: AiFailure): ScanError {
+  return new ScanError(publicAiError(f).error, f.code, undefined, { diag: f.diag, retryAfterSeconds: f.retryAfterMs ? Math.ceil(f.retryAfterMs / 1000) : null });
 }
 
 export interface Access {
@@ -117,15 +130,24 @@ export interface ViewDto {
   usable: boolean;
   issues: string[];
   found: EvidenceItem[];
-  /** The view this photo was taken for; reused as the hint when it is replaced. */
+  /** The view this photo was taken for; reused as the hint when it is replaced. Never used as what it shows. */
   request: CaptureRequest | null;
+  /** Surfaces this photo was confirmed to show (observed by the frame analysis). */
+  surfaces: Surface[];
 }
 
 export interface ProgressDto extends ScanProgress {
   productName: string | null;
   imageCount: number;
-  lastImage: { id: string; usable: boolean; issues: string[] } | null;
+  /**
+   * The photo just submitted. An HTTP 200 only means it was received: `usable` = it passed the quality checks,
+   * `newEvidence` = the server's inspection found something it didn't have (a detail, a side, something now partly
+   * visible). duplicate: the same photo as one already analysed — its analysis was reused, nothing sent to the AI.
+   */
+  lastImage: { id: string; usable: boolean; issues: string[]; duplicate?: boolean; newEvidence?: boolean } | null;
   images: ViewDto[];
+  /** Photo submissions only: server stage durations in ms (sent as Server-Timing, removed from the JSON body). */
+  timings?: Record<string, number>;
 }
 
 export async function addImage(
@@ -139,13 +161,42 @@ export async function addImage(
   const scan = await asService((tx) => authorise(tx, scanId, access));
   if (scan.status !== "capturing") throw new ScanError("bad_state");
 
-  const processed = await processImage(input.bytes);
+  const t = timer();
+  // In parallel: preparing the photo, and what the inspection was pursuing when it was taken (the server's own
+  // state, never the client's word).
+  const [processed, before] = await Promise.all([processImage(input.bytes), progress(scanId, null)]);
+  t.mark("prepare");
+  const phash = processed.issues.length === 0 ? await perceptualHash(processed.bytes) : null;
+  t.mark("hash");
+  // Before any AI request: the photo limit, and the same photo again (same scan only — never across scans or users).
+  if (!input.replaces) {
+    const [{ n } = { n: 0 }] = await asService((tx) => tx<{ n: number }[]>`select count(*)::int as n from public.scan_images where scan_id = ${scanId}`);
+    if (n >= MAX_IMAGES_PER_SCAN) throw new ScanError("too_many_images");
+  }
+  // An (almost) identical photo of this scan was already analysed: the new photo is kept like any other (so
+  // every existing flow — repeated-view guidance, retakes, removal — behaves as before) but it carries a copy of
+  // that analysis and NOTHING is sent to the AI.
+  const copyOf = phash ? await duplicateOf(scanId, phash, input.replaces ?? null) : null;
+  if (copyOf) noteDuplicatePrevented();
+  t.mark("dedupe");
   const imageId = randomUUID();
   const objectPath = scanImagePath(scanId, imageId, "jpg");
   await storage().put("scan-images", objectPath, processed.bytes, "image/jpeg");
 
-  // AI frame check only on images that pass deterministic quality checks.
-  const frame = processed.issues.length === 0 ? await ai().analyzeFrame(await forModel(processed.bytes), input.hint) : null;
+  // AI frame check only on images that pass deterministic quality checks, through the usage guard (budget,
+  // circuit breaker, single-flight). A failed analysis keeps nothing and changes no evidence: never a quality
+  // judgement, never a mismatch. Provider/configuration/budget failures are reported as such.
+  let frame: FrameAnalysis | null = null;
+  if (processed.issues.length === 0 && !copyOf) {
+    // The model gets the instruction that was on screen as context (explicitly not evidence of what it shows).
+    const r = await guardedAnalyzeFrame(scanId, await forModel(processed.bytes), before.inspection.instruction?.text ?? input.hint);
+    if (!r.ok) {
+      await storage().remove("scan-images", [objectPath]).catch(() => undefined);
+      throw aiScanError(r);
+    }
+    frame = r.frame;
+  }
+  t.mark("ai");
   const issues = [...new Set([...processed.issues, ...(frame?.issues ?? [])])];
   const usable = issues.length === 0;
 
@@ -163,25 +214,104 @@ export async function addImage(
       if (!old) throw new ScanError("not_found");
       replacedPath = old.storage_path;
     }
+    if (copyOf) {
+      // Same rows as the analysed photo, re-attached to this one (evidence, observations, its hash, a barcode read).
+      await tx`insert into public.scan_evidence (scan_id, image_id, item) select scan_id, ${imageId}, item from public.scan_evidence where image_id = ${copyOf}`;
+      await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) select scan_id, ${imageId}, feature_key, value from public.extracted_features where image_id = ${copyOf}`;
+      await tx`insert into public.barcode_results (scan_id, value, entry, status, matched_variant_id, image_id)
+               select scan_id, value, entry, status, matched_variant_id, ${imageId} from public.barcode_results where image_id = ${copyOf}`;
+    }
+    if (phash && frame) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${PHASH_KEY}, ${tx.json(phash)})`;
     if (usable && frame) {
       for (const item of frame.found) await tx`insert into public.scan_evidence (scan_id, image_id, item) values (${scanId}, ${imageId}, ${item})`;
-      if (!scan.packaging_type && frame.packagingType !== "other_unknown") {
-        await tx`update public.scans set packaging_type = ${frame.packagingType} where id = ${scanId}`;
-      }
+      // What this photo was OBSERVED to show (never the request): surfaces and the packaging structure as seen here.
+      for (const o of frame.surfaces) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${SURFACE_KEY}, ${tx.json(o)})`;
+      await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value)
+               values (${scanId}, ${imageId}, ${PACKAGING_KEY}, ${tx.json({ type: frame.packagingType, confidence: frame.packagingConfidence })})`;
       if (frame.observed) {
         for (const [k, v] of Object.entries(frame.observed)) {
           if (v) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${"observed_" + k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}, ${tx.json(v)})`;
         }
       }
       if (frame.barcode) await recordBarcode(tx, scanId, frame.barcode, imageId);
+      const d: FrameDetails = { unclear: frame.unclear, absent: frame.absent, extras: frame.extras, suggestion: frame.suggestion };
+      if (d.unclear?.length || d.absent?.length || d.extras?.length || (d.suggestion && d.suggestion.action !== "none")) {
+        await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${DETAILS_KEY}, ${tx.json(d as never)})`;
+      }
     }
+    await refreshPackaging(tx, scanId); // progressive: every usable photo can refine (or a replacement undo) the structure
   });
   } catch (e) {
     await storage().remove("scan-images", [objectPath]).catch(() => undefined); // don't orphan the stored file
     throw e;
   }
   if (replacedPath) await storage().remove("scan-images", [replacedPath]).catch(() => undefined);
-  return progress(scanId, { id: imageId, usable, issues });
+  t.mark("persist");
+  // One inspection attempt per usable photo (a poor photo says nothing about the product): did it achieve what was
+  // being pursued, or add anything new? Bounded attempts are what let the inspection move on by itself.
+  let newEvidence = false;
+  if (usable && before.inspection.current) {
+    const after = await progress(scanId, null);
+    const o = attemptOutcome(before.inspection.current, before.inspection, after.inspection);
+    newEvidence = o.achieved || o.productive;
+    await recordAttempt(scanId, { objective: before.inspection.current, ...o, instruction: before.inspection.instruction?.text ?? "" });
+  }
+  const out = await progress(scanId, { id: imageId, usable, issues, newEvidence, ...(copyOf ? { duplicate: true } : {}) });
+  t.mark("progress");
+  return { ...out, timings: t.done() };
+}
+
+async function recordAttempt(scanId: string, a: InspectionAttempt) {
+  await asService((tx) => tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, null, ${ATTEMPT_KEY}, ${tx.json(a as never)})`);
+}
+
+/**
+ * The scanner held a view it had already captured for a while (nothing was sent): count it as an idle attempt at
+ * the current objective, so a product without (say) a barcode never traps the person. Server-side checks: the
+ * scan is capturing, at least one usable photo exists, and the last photo/attempt is at least IDLE_ATTEMPT_MS old.
+ * No AI request is ever made here.
+ */
+export async function noteHeldView(scanId: string, access: Access): Promise<ProgressDto> {
+  const recorded = await asService(async (tx) => {
+    const scan = await authorise(tx, scanId, access);
+    if (scan.status !== "capturing") throw new ScanError("bad_state");
+    const [{ usable, last } = { usable: 0, last: null }] = await tx<{ usable: number; last: Date | null }[]>`
+      select (select count(*)::int from public.scan_images where scan_id = ${scanId} and usable) as usable,
+             greatest((select max(created_at) from public.scan_images where scan_id = ${scanId}),
+                      (select max(created_at) from public.extracted_features where scan_id = ${scanId} and image_id is null and feature_key = ${ATTEMPT_KEY})) as last`;
+    return usable > 0 && (!last || Date.now() - last.getTime() >= IDLE_ATTEMPT_MS);
+  });
+  const p = await progress(scanId, null);
+  if (!recorded || !p.inspection.current) return p;
+  await recordAttempt(scanId, { objective: p.inspection.current, achieved: false, productive: false, instruction: p.inspection.instruction?.text ?? "", idle: true });
+  return progress(scanId, null);
+}
+
+/**
+ * "Can't find it?" — the person says they can't find a detail the inspection is pursuing (only SKIPPABLE ones, only
+ * while it is the current objective). Recorded as a durable attempt: the objective ends as "not found" (never
+ * "absent": nothing is claimed about the packaging), the scan moves on, and the existing evidence rules decide what
+ * that means for the result exactly as for a barcode that couldn't be read. No photo, no AI request.
+ */
+export async function skipObjective(scanId: string, access: Access, objective: string): Promise<ProgressDto> {
+  const scan = await asService((tx) => authorise(tx, scanId, access));
+  if (scan.status !== "capturing") throw new ScanError("bad_state");
+  const before = await progress(scanId, null);
+  const id = before.inspection.skippable.find((o) => o === objective);
+  if (!id) throw new ScanError("bad_state");
+  await recordAttempt(scanId, { objective: id, achieved: false, productive: false, instruction: before.inspection.instruction?.text ?? "", skipped: true });
+  return progress(scanId, null);
+}
+
+/** Server-side stage timings for one photo submission (Server-Timing header; also logged in development). */
+function timer() {
+  const t0 = performance.now();
+  let last = t0;
+  const marks: [string, number][] = [];
+  return {
+    mark(name: string) { const now = performance.now(); marks.push([name, now - last]); last = now; },
+    done(): Record<string, number> { return Object.fromEntries([...marks.map(([k, v]) => [k, Math.round(v)]), ["total", Math.round(performance.now() - t0)]]); }
+  };
 }
 
 /** Removes one photo while the scan is still capturing; evidence and guidance are recalculated. */
@@ -191,12 +321,71 @@ export async function removeImage(scanId: string, access: Access, imageId: strin
     if (scan.status !== "capturing") throw new ScanError("bad_state");
     const [row] = await tx<{ storage_path: string }[]>`delete from public.scan_images where id = ${imageId} and scan_id = ${scanId} returning storage_path`;
     if (!row) throw new ScanError("not_found");
-    const [{ n } = { n: 0 }] = await tx<{ n: number }[]>`select count(*)::int as n from public.scan_images where scan_id = ${scanId}`;
-    if (n === 0) await tx`update public.scans set packaging_type = null where id = ${scanId}`;
+    await refreshPackaging(tx, scanId); // the removed photo's observations no longer count
     return row.storage_path;
   });
   await storage().remove("scan-images", [path]).catch(() => undefined);
   return progress(scanId, null);
+}
+
+/** extracted_features keys for what a photo was observed to show (no schema change: the existing per-image feature store). */
+const SURFACE_KEY = "surface_observation";
+const PHASH_KEY = "image_phash";
+/** Per photo: details visible but unreadable, details not present on the faces shown, extra details, suggestion. */
+const DETAILS_KEY = "inspection_details";
+/** Per scan (image_id null): one row per inspection attempt — durable, never reset by replacing a photo. */
+const ATTEMPT_KEY = "inspection_attempt";
+/** Hash bits (of 256) two photos may differ by and still count as the same photo (re-sent frame, double tap). */
+const DUPLICATE_BITS = 6;
+
+/** 256-bit average hash of the processed photo (greyscale 16×16), hex. */
+async function perceptualHash(jpeg: Uint8Array): Promise<string> {
+  const { data } = await sharp(jpeg).greyscale().resize(16, 16, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+  const mean = data.reduce((a, b) => a + b, 0) / data.length;
+  let hex = "";
+  for (let i = 0; i < 256; i += 4) hex += (((data[i] ?? 0) > mean ? 8 : 0) | ((data[i + 1] ?? 0) > mean ? 4 : 0) | ((data[i + 2] ?? 0) > mean ? 2 : 0) | ((data[i + 3] ?? 0) > mean ? 1 : 0)).toString(16);
+  return hex;
+}
+export function hashBitsApart(a: string, b: string): number {
+  let d = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    let x = parseInt(a[i] ?? "0", 16) ^ parseInt(b[i] ?? "0", 16);
+    while (x) { d += x & 1; x >>= 1; }
+  }
+  return d;
+}
+/** An already-analysed usable photo of THIS scan that is (almost) the same photo, excluding one being replaced. */
+async function duplicateOf(scanId: string, phash: string, replaces: string | null): Promise<string | null> {
+  const rows = await asService((tx) => tx<{ image_id: string; value: string }[]>`
+    select f.image_id, f.value from public.extracted_features f join public.scan_images i on i.id = f.image_id and i.usable
+    where f.scan_id = ${scanId} and f.feature_key = ${PHASH_KEY}`);
+  return rows.find((r) => r.image_id !== replaces && typeof r.value === "string" && hashBitsApart(r.value, phash) <= DUPLICATE_BITS)?.image_id ?? null;
+}
+const PACKAGING_KEY = "packaging_observation";
+const WEIGHT = { high: 3, medium: 2, low: 1 } as const;
+
+/**
+ * Packaging structure from ALL usable photos' observations (confidence-weighted; "other_unknown" never votes).
+ * confirmed = enough agreeing weight (one confident photo, or two that agree); tentative = a weak guess; unknown = none.
+ */
+export function packagingConsensus(obs: { type: PackagingType; confidence: "high" | "medium" | "low" }[]): { type: PackagingType; structure: StructureConfidence } {
+  const votes = new Map<PackagingType, number>();
+  for (const o of obs) if (o.type !== "other_unknown") votes.set(o.type, (votes.get(o.type) ?? 0) + WEIGHT[o.confidence]);
+  const [top] = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+  if (!top) return { type: "other_unknown", structure: "unknown" };
+  return { type: top[0], structure: top[1] >= 3 ? "confirmed" : "tentative" };
+}
+
+async function packagingObservations(tx: Tx, scanId: string) {
+  const rows = await tx<{ value: { type: PackagingType; confidence: "high" | "medium" | "low" } }[]>`
+    select f.value from public.extracted_features f join public.scan_images i on i.id = f.image_id and i.usable
+    where f.scan_id = ${scanId} and f.feature_key = ${PACKAGING_KEY}`;
+  return packagingConsensus(rows.map((r) => r.value));
+}
+
+async function refreshPackaging(tx: Tx, scanId: string) {
+  const { type } = await packagingObservations(tx, scanId);
+  await tx`update public.scans set packaging_type = ${type === "other_unknown" ? null : type} where id = ${scanId}`;
 }
 
 /** Barcodes come only from product photos (locked MVP rule: no manual barcode entry). */
@@ -212,28 +401,43 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
     const images = await tx<{ id: string; quality_issues: string[]; requested_view: CaptureRequest | null }[]>`
       select id, quality_issues, requested_view from public.scan_images where scan_id = ${scanId} order by created_at`;
     const evidence = await tx<{ image_id: string; item: EvidenceItem }[]>`select image_id, item from public.scan_evidence where scan_id = ${scanId}`;
+    const seen = await tx<{ image_id: string; value: SurfaceObservation }[]>`
+      select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${SURFACE_KEY}`;
+    const details = await tx<{ image_id: string; value: FrameDetails }[]>`
+      select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${DETAILS_KEY}`;
+    // Durable inspection attempts: scan-level rows (no photo), so replacing or removing a photo never resets them.
+    const attempts = (await tx<{ value: InspectionAttempt }[]>`
+      select value from public.extracted_features where scan_id = ${scanId} and image_id is null and feature_key = ${ATTEMPT_KEY} order by created_at`).map((r) => r.value);
     const ident = await barcodeIdentity(tx, scanId);
     const frames: FrameEvidence[] = images.map((i) => ({
       frameId: i.id,
       issues: i.quality_issues as FrameEvidence["issues"],
-      found: evidence.filter((e) => e.image_id === i.id).map((e) => e.item)
+      found: evidence.filter((e) => e.image_id === i.id).map((e) => e.item),
+      surfaces: seen.filter((o) => o.image_id === i.id).map((o) => o.value),
+      ...(details.find((d) => d.image_id === i.id)?.value ?? {})
     }));
+    const packaging = await packagingObservations(tx, scanId);
     // A barcode read from a photo counts as barcode evidence.
     if (ident.value) frames.push({ frameId: "barcode", issues: [], found: ["barcode"] });
     const visual = await visualIdentity(tx, scanId);
     const p = scanProgress({
       packagingType: scan?.packaging_type ?? "other_unknown",
+      structure: packaging.structure,
       frames,
       // Category rules (e.g. medicines need batch/expiry) apply whether the product was identified by barcode or visually.
       requireBatchExpiry: (ident.category ?? visual.category) === "medicine",
-      barcodeNeededFor: ident.value ? null : visual.need
+      barcodeNeededFor: ident.value ? null : visual.need,
+      attempts,
+      budgetLeft: await frameBudgetLeft(tx, scanId)
     });
     const type = scan?.packaging_type ?? null;
     const views: ViewDto[] = frames.filter((f) => f.frameId !== "barcode").map((f, i) => {
       const request = images[i]?.requested_view ?? null;
       const usable = f.issues.length === 0;
-      const view = viewOf(usable ? f.found : [], request);
-      return { id: f.frameId, view, label: viewLabel(view, type), usable, issues: f.issues, found: usable ? f.found : [], request };
+      const observed = usable ? f.surfaces ?? [] : [];
+      const view = viewOf(usable ? f.found : [], null, observed); // what it shows — never what was asked for
+      return { id: f.frameId, view, label: viewLabel(view, type), usable, issues: f.issues, found: usable ? f.found : [], request,
+        surfaces: observed.filter(confirmsSurface).map((o) => o.surface) };
     });
     return { ...p, productName: ident.productName, imageCount: images.length, lastImage, images: views };
   });
@@ -248,20 +452,34 @@ async function visualIdentity(tx: Tx, scanId: string): Promise<{ need: BarcodeNe
   const rows = await tx<{ feature_key: string; value: unknown }[]>`
     select f.feature_key, f.value from public.extracted_features f
     join public.scan_images i on i.id = f.image_id and i.usable
-    where f.scan_id = ${scanId} and f.feature_key in ('observed_brand', 'observed_product_name', 'observed_net_content')`;
-  const norm = (v: unknown) => String(v).replace(/\s+/g, "").toLowerCase();
-  const byKey = new Map<string, Set<string>>();
+    where f.scan_id = ${scanId} and f.feature_key in ('observed_brand', 'observed_product_name', 'observed_net_content', 'observed_variant', 'observed_manufacturer')
+    order by f.created_at`;
+  const byKey = new Map<string, string[]>();
   const latest: Record<string, string> = {};
   for (const r of rows) {
-    (byKey.get(r.feature_key) ?? byKey.set(r.feature_key, new Set()).get(r.feature_key))?.add(norm(r.value));
+    (byKey.get(r.feature_key) ?? byKey.set(r.feature_key, []).get(r.feature_key))?.push(String(r.value));
     latest[r.feature_key] = String(r.value);
   }
-  if ([...byKey.values()].some((s) => s.size > 1)) return { need: "conflict", category: null };
-  const candidates = await visualCandidates(tx, latest);
+  // A real disagreement between photos (a different size, a clearly different brand or name) — not a naming variation.
+  if (detailsDisagree(byKey)) return { need: "conflict", category: null };
+  const candidates = (await visualCandidates(tx, latest)).ids;
   if (candidates.length !== 1) return { need: "identification", category: null };
   const [v] = await tx<{ is_supported: boolean; category: ProductCategory }[]>`
     select v.is_supported, p.category from public.product_variants v join public.products p on p.id = v.product_id where v.id = ${candidates[0] ?? null}`;
   return v?.is_supported ? { need: null, category: v.category } : { need: "identification", category: v?.category ?? null };
+}
+
+/** Photos disagree when the same detail reads materially differently (size as a quantity; names by their words). */
+function detailsDisagree(byKey: Map<string, string[]>): boolean {
+  const pairs = <T>(xs: T[]) => xs.flatMap((a, i) => xs.slice(i + 1).map((b) => [a, b] as const));
+  for (const [a, b] of pairs(byKey.get("observed_net_content") ?? [])) if (sameQuantity(a, b) === false) return true;
+  for (const key of ["observed_brand", "observed_product_name", "observed_variant"]) {
+    for (const [a, b] of pairs(byKey.get(key) ?? [])) {
+      const wa = words(a), wb = words(b);
+      if (wa.length && wb.length && similarity(wa, wb) < 0.5 && !wa.every((w) => wb.includes(w)) && !wb.every((w) => wa.includes(w))) return true;
+    }
+  }
+  return false;
 }
 
 async function barcodeIdentity(tx: Tx, scanId: string) {
@@ -324,12 +542,12 @@ async function runAnalysis(scanId: string, access: Access, enforceEligibility: b
     return s;
   });
 
+  const p = await progress(scanId, null);
   if (enforceEligibility) {
-    const p = await progress(scanId, null);
     const eligibility = verificationEligibility(p);
     if (!eligibility.allowed) {
       await asService((tx) => tx`update public.scans set status = 'capturing' where id = ${scanId} and status = 'analyzing'`);
-      throw new ScanError("evidence_required", undefined, { missing: eligibility.missing, barcodeNeededFor: p.barcodeNeededFor, next: p.next });
+      throw new ScanError("evidence_required", undefined, { missing: eligibility.missing, missingSurfaces: eligibility.missingSurfaces, barcodeNeededFor: p.barcodeNeededFor, next: p.next });
     }
   }
 
@@ -337,7 +555,14 @@ async function runAnalysis(scanId: string, access: Access, enforceEligibility: b
   try {
     stages.set({ identify: { status: "active" } });
     await stages.flush();
-    const result = await runPipeline(scanId, stages);
+    // The internal evaluation route (enforceEligibility=false) measures the comparison itself, so it gets no inspection cap.
+    const result = await runPipeline(scanId, stages, !enforceEligibility ? undefined : {
+      completion: p.inspection.completion,
+      summary: p.inspection.summary,
+      limitations: p.inspection.limitations,
+      positiveAllowed: p.positiveAllowed,
+      conflictingDetails: p.barcodeNeededFor === "conflict"
+    });
     const status = scan.user_id ? "completed" : "awaiting_auth";
     stages.set({ resolve: { status: "done" }, prepare: { status: "active" } });
     await stages.flush();
@@ -346,6 +571,12 @@ async function runAnalysis(scanId: string, access: Access, enforceEligibility: b
     await stages.flush();
     return { status, stages: stages.value };
   } catch (e) {
+    if (e instanceof ScanError && e.ai) {
+      // Provider/budget failure during verification: nothing was decided. Back to capturing — photos, surfaces and
+      // evidence are kept, and the person can try verifying again later (one explicit attempt at a time).
+      await asService((tx) => tx`update public.scans set status = 'capturing', analysis_stages = null where id = ${scanId} and status = 'analyzing'`);
+      throw e;
+    }
     await asService((tx) => tx`update public.scans set status = 'failed' where id = ${scanId}`);
     throw e;
   }
@@ -363,7 +594,7 @@ interface PipelineOutput {
   aiRuns: { attempt: number; output: unknown; valid: boolean; error: string | null }[];
 }
 
-async function runPipeline(scanId: string, stages: StageTracker): Promise<PipelineOutput> {
+async function runPipeline(scanId: string, stages: StageTracker, inspection: Parameters<typeof verify>[0]["inspection"]): Promise<PipelineOutput> {
   const provider = ai();
   const ctx = await asService(async (tx) => {
     const rules = await loadRules(tx);
@@ -467,11 +698,13 @@ async function runPipeline(scanId: string, stages: StageTracker): Promise<Pipeli
       patterns: ctx.patternRows.map((p) => ({ ...p, features: {} })),
       devScenario: ctx.devScenario
     };
-    for (let attempt = 1; attempt <= MAX_AI_ATTEMPTS; attempt++) {
-      parsed = await provider.compare(compareCtx);
-      aiRuns.push({ attempt, output: parsed.ok ? parsed.value : null, valid: parsed.ok, error: parsed.ok ? null : parsed.error });
-      if (parsed.ok) break;
-    }
+    // Through the usage guard: budgeted, circuit-broken, at most one controlled retry inside the adapter.
+    const r = await guardedCompare(scanId, compareCtx);
+    parsed = r.parsed;
+    aiRuns.push({ attempt: 1, output: parsed.ok ? parsed.value : null, valid: parsed.ok, error: parsed.ok ? null : parsed.error });
+    // An OPERATIONAL failure (provider, configuration, rate limit, budget, unusable answer) is not an authenticity
+    // outcome: no verdict is produced or stored; the scan goes back to capturing with its evidence intact.
+    if (r.failure) throw aiScanError(r.failure);
   }
 
   stages.set({
@@ -491,8 +724,13 @@ async function runPipeline(scanId: string, stages: StageTracker): Promise<Pipeli
     packagingVersions: ctx.versions,
     references: ctx.references,
     patterns: ctx.patterns,
-    ai: parsed
+    ai: parsed,
+    inspection
   });
+  // Internal diagnostics: why catalogue candidates were selected, rejected or left ambiguous (audit only — never shown
+  // to the person scanning; ids and rule names, no reference images or private reference data).
+  const m = ctx.identity.match;
+  result.audit.identityMatch = { status: m.status, plausible: m.plausible, candidates: m.diagnostics.filter((d) => d.decision !== "rejected" || d.reasons.some((r) => !r.startsWith("brand"))).slice(0, 10) };
   return { result, variantId: ctx.identity.identification.variantId, aiRuns };
 }
 
@@ -501,8 +739,8 @@ async function identify(
   tx: Tx,
   barcode: { value: string; status: string; matched_variant_id: string | null } | null,
   observed: Record<string, string>
-): Promise<{ identification: Identification; barcode: BarcodeResult }> {
-  const visual = await visualCandidates(tx, observed);
+): Promise<{ identification: Identification; barcode: BarcodeResult; match: MatchResult }> {
+  const { ids: visual, match } = await visualCandidates(tx, observed);
   const methods: Identification["methods"] = [];
   let variantId: string | null = null;
   let barcodeResult: BarcodeResult = { status: "not_captured" };
@@ -526,27 +764,33 @@ async function identify(
       variantId = visual[0] ?? null;
       methods.push("visual");
     } else if (visual.length > 1) {
-      return { identification: { status: "ambiguous_variant", variantId: null, category: null, methods: ["visual"] }, barcode: barcodeResult };
+      return { identification: { status: "ambiguous_variant", variantId: null, category: null, methods: ["visual"] }, barcode: barcodeResult, match };
     }
   }
-  if (!variantId) return { identification: { status: observed.observed_brand || barcode ? "unsupported_product" : "not_identified", variantId: null, category: null, methods }, barcode: barcodeResult };
+  if (!variantId) return { identification: { status: observed.observed_brand || observed.observed_product_name || barcode ? "unsupported_product" : "not_identified", variantId: null, category: null, methods }, barcode: barcodeResult, match };
 
   const [v] = await tx<{ is_supported: boolean; category: ProductCategory }[]>`
     select v.is_supported, p.category from public.product_variants v join public.products p on p.id = v.product_id where v.id = ${variantId}`;
-  if (!v?.is_supported) return { identification: { status: "unsupported_product", variantId: null, category: v?.category ?? null, methods }, barcode: barcodeResult };
-  return { identification: { status: "identified", variantId, category: v.category, methods }, barcode: barcodeResult };
+  if (!v?.is_supported) return { identification: { status: "unsupported_product", variantId: null, category: v?.category ?? null, methods }, barcode: barcodeResult, match };
+  return { identification: { status: "identified", variantId, category: v.category, methods }, barcode: barcodeResult, match };
 }
 
-async function visualCandidates(tx: Tx, observed: Record<string, string>): Promise<string[]> {
-  const brand = observed.observed_brand;
-  const name = observed.observed_product_name;
-  if (!brand || !name) return [];
-  const net = (observed.observed_net_content ?? "").replace(/\s+/g, "").toLowerCase();
-  const rows = await tx<{ id: string; net: string }[]>`
-    select v.id, lower(replace(v.net_content, ' ', '')) as net from public.product_variants v join public.products p on p.id = v.product_id
-    where lower(p.brand) = lower(${brand}) and lower(p.name) = lower(${name})`;
-  const exact = net ? rows.filter((r) => r.net === net) : rows;
-  return exact.map((r) => r.id);
+/**
+ * Catalogue candidates for what the photos printed (lib/catalogue/matching.ts: tolerant of naming variations,
+ * decisive on size / flavour / formulation / brand, ambiguous rather than guessing). Returns one id when matched,
+ * several when ambiguous, none otherwise — plus internal diagnostics (never shown to the person scanning).
+ */
+async function visualCandidates(tx: Tx, observed: Record<string, string>): Promise<{ ids: string[]; match: MatchResult }> {
+  const catalogue = await tx<CatalogueVariant[]>`
+    select v.id as "variantId", p.brand, p.name as "productName", v.name as "variantName", v.net_content as "netContent", m.name as manufacturer,
+           v.is_supported as "isSupported",
+           coalesce((select array_agg(f.value #>> '{}') from public.expected_features f where f.variant_id = v.id and f.feature_key = 'name_alias' and jsonb_typeof(f.value) = 'string'), '{}') as aliases
+    from public.product_variants v join public.products p on p.id = v.product_id left join public.manufacturers m on m.id = p.manufacturer_id`;
+  const match = matchCatalogue({
+    brand: observed.observed_brand, productName: observed.observed_product_name, netContent: observed.observed_net_content,
+    variant: observed.observed_variant, manufacturer: observed.observed_manufacturer
+  }, catalogue);
+  return { ids: match.variantId ? [match.variantId] : match.status === "ambiguous" ? match.plausible : [], match };
 }
 
 async function persistResult(scanId: string, out: PipelineOutput, status: "completed" | "awaiting_auth") {
@@ -625,6 +869,8 @@ export interface ResultDto {
   photosDeleted: boolean;
   verificationId: string;
   checkedAt: string;
+  /** What the inspection collected and couldn't establish (null for results stored before it existed). */
+  inspection: { summary: { detail: string; label: string; state: string; stateLabel: string }[]; limitations: { code: string; text: string }[] } | null;
 }
 
 /** Runs as the user: RLS guarantees only the owner (or staff) can read it. */
@@ -640,6 +886,8 @@ export async function getResult(userId: string, scanId: string): Promise<ResultD
       select id, requested_view from public.scan_images where scan_id = ${scanId} and usable and purged_at is null order by created_at`;
     const evidence = await tx<{ image_id: string; item: EvidenceItem }[]>`select image_id, item from public.scan_evidence where scan_id = ${scanId}`;
     const [pt] = await tx<{ packaging_type: PackagingType | null }[]>`select packaging_type from public.scans where id = ${scanId}`;
+    const seen = await tx<{ image_id: string; value: SurfaceObservation }[]>`
+      select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${SURFACE_KEY}`;
     const [{ purged } = { purged: 0 }] = await tx<{ purged: number }[]>`select count(*)::int as purged from public.scan_images where scan_id = ${scanId} and purged_at is not null`;
     let productName: string | null = null;
     if (r.variant_id) {
@@ -658,10 +906,11 @@ export async function getResult(userId: string, scanId: string): Promise<ResultD
       checks: checks.map((c) => ({ group: c.check_group, status: c.status, summary: c.summary, details: c.details })),
       resolvedConflicts: (r.audit.conflicts ?? []).filter((c) => c.resolution === "resolved" && c.kind !== "barcode_vs_packaging").map((c) => ({ kind: c.kind, description: c.description })),
       imageIds: images.map((i) => i.id),
-      imageLabels: images.map((i) => viewLabel(viewOf(evidence.filter((e) => e.image_id === i.id).map((e) => e.item), i.requested_view), pt?.packaging_type ?? null)),
+      imageLabels: images.map((i) => viewLabel(viewOf(evidence.filter((e) => e.image_id === i.id).map((e) => e.item), null, seen.filter((o) => o.image_id === i.id).map((o) => o.value)), pt?.packaging_type ?? null)),
       photosDeleted: purged > 0 && images.length === 0,
       verificationId: r.id.slice(0, 8).toUpperCase(),
-      checkedAt: r.created_at.toISOString()
+      checkedAt: r.created_at.toISOString(),
+      inspection: r.audit.inspection ? { summary: r.audit.inspection.summary, limitations: r.audit.inspection.limitations } : null
     };
   });
 }
@@ -681,4 +930,26 @@ export async function scanStatus(scanId: string, access: Access): Promise<{ stat
     const [row] = await tx<{ analysis_stages: StageState[] | null }[]>`select analysis_stages from public.scans where id = ${scanId}`;
     return { status: s.status, stages: row?.analysis_stages ?? null };
   });
+}
+
+/**
+ * Restoring the scanner after a page reload (no AI request, nothing written): the scan's status and, while it is
+ * still capturing, the same progress the last upload returned. Owner or pre-auth token holder only (authorise);
+ * a completed, analysing or expired scan returns its status without progress, so the client starts afresh.
+ */
+export async function scanResume(scanId: string, access: Access): Promise<{ status: string; progress: ProgressDto | null }> {
+  const s = await asService((tx) => authorise(tx, scanId, access));
+  if (s.status !== "capturing") return { status: s.status, progress: null };
+  return { status: s.status, progress: await progress(scanId, null) };
+}
+
+/** True when this requester may act on the scan (same rule as every scan route). Never throws for "not yours". */
+export async function canAccessScan(scanId: string, access: Access): Promise<{ ok: boolean; status: string | null }> {
+  try {
+    const s = await asService((tx) => authorise(tx, scanId, access));
+    return { ok: true, status: s.status };
+  } catch (e) {
+    if (e instanceof ScanError && e.code === "not_found") return { ok: false, status: null };
+    throw e;
+  }
 }

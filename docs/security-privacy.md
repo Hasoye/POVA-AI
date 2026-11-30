@@ -19,7 +19,7 @@ PRD §47–§53. Defence in depth: the UI hides, the server authorises, RLS rest
 
 ## AI provider keys
 
-`AI_PROVIDER_API_KEY` is read only in `src/lib/server/env.ts`. It's sent only in the provider's auth header (`x-api-key` for Anthropic, `x-goog-api-key` for Gemini), never in URLs, logs, reports or the browser. Tests assert that sentinel keys never appear in output or reports. **Gemini (free tier) is development/evaluation only**: it's refused when `APP_ENV=production`, and the evaluation sends only fictional images. Don't point it at real user scans.
+`AI_PROVIDER_API_KEY` is read only in `src/lib/server/env.ts`. It's sent only in the provider's auth header (`x-api-key` for Anthropic, `x-goog-api-key` for Gemini), never in URLs, logs, reports or the browser. Tests assert that sentinel keys never appear in output or reports. **Gemini (development model `gemini-3.5-flash-lite`) is the MVP vision provider and may run with `APP_ENV=production`.** It still needs `AI_PROVIDER_API_KEY` and `AI_MODEL_ID`, and `GEMINI_API_BASE_URL` stays test-only. Real user scans should only go to a paid Gemini API tier whose terms don't use prompts/images for training; the AI evaluation still sends only fictional images.
 
 ## AI safety (PRD §47)
 
@@ -72,3 +72,35 @@ Security headers in `next.config.ts` (nosniff, frame-deny, HSTS, strict referrer
 - The public verify endpoint independently enforces evidence eligibility; the frontend is never trusted to decide.
 - No request field, query parameter or header can skip it (static + E2E tests try `skipValidation`, `force`, `internal`, forged eval tokens).
 - The internal evaluation route is test-only: it exists only when the server has `EVAL_INTERNAL_TOKEN` (random per `npm run eval:ai` run, never printed), compares it in constant time, returns 404 otherwise, and env validation refuses the variable in production.
+
+## AI usage limits & development tier (2026-11-25)
+Development runs on a free Gemini tier: prompts and images there may be used by Google to improve its products, so
+only fictional or non-private test photos belong there; real user scans need a paid tier whose terms exclude
+training. Every AI attempt is counted against durable budgets before it is sent (see architecture), so a stationary
+product, a misconfigured model or a quota error can't generate a stream of requests. Logs carry only the model,
+operation, a safe code and timings — never the key, auth headers or request URLs.
+
+## Autonomous inspection (2026-11-26)
+The model's guidance is a fixed-vocabulary movement, validated server-side and turned into fixed phrases; text read
+from packaging (untrusted) never reaches the screen as an instruction. Inspection attempts are bounded per objective
+and per scan, and a held view is reported without any AI request (`/api/scans/{id}/held`: same-origin, rate-limited,
+scan owner/pre-auth token only, server-side timing check). Inspection records live in the existing per-scan
+`extracted_features` (owner-only under the existing RLS) and are deleted with the scan.
+
+## AI-assisted registration (2026-11-26)
+Admin-only (`/api/admin/extract` refuses reviewers and the public), same-origin, rate-limited, budgeted separately and
+globally. Only packaging photos the admin just uploaded (verified upload grants, reference use) are read — never proof
+of purchase or counterfeit evidence. Readings are observations stored next to the reference, never confirmed details;
+they cannot verify, enable, approve or mark anything manufacturer-verified. A signed reading is bound to the staff
+member and the exact photos. Catalogue-matching diagnostics are kept in the verification audit and never shown to
+users.
+
+## Scanner sessions & diagnostics (Phase 31.1)
+- `sessionStorage["pova:scan-session"]` holds the active scan's id and session key only (no token), per tab, 2 h.
+  Neither grants access: every scan route authorises with the httpOnly pre-auth cookie or the signed-in session.
+- `POST /api/scans` never returns a scan id, or a cookie, for a repeated idempotency key unless the requester already
+  has access to that scan (`authorise()`); possession of a key is not authentication.
+- Scanner diagnostics (`?scan-debug=1`, development builds) keep event names, counters and timings only; identifier-
+  like fields are dropped and UUIDs masked, on the client and again in the development-only terminal relay
+  (`/api/dev/scan-log`, 404 in production). `scripts/https-proxy.mjs` keeps TLS verification and refuses
+  certificates stored in the repository.

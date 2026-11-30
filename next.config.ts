@@ -1,4 +1,4 @@
-import type { NextConfig } from "next";
+﻿import type { NextConfig } from "next";
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -9,6 +9,7 @@ const securityHeaders = [
 ];
 
 const config: NextConfig = {
+  allowedDevOrigins: ["192.168.18.3", "192.168.18.4", "192.168.18.5", "172.20.10.2", "127.0.0.1"],
   poweredByHeader: false,
   // Hide the Next.js development-mode indicator (black circular "N" button, bottom-left, `next dev` only).
   // Production builds never render it; this keeps local review screens identical to production.

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildReferenceUploads, imageProblem, missingRequiredViews, PROVENANCE_KIND_FIELD, PROVENANCE_UPLOAD_FIELD, REFERENCE_VIEWS, REQUIRED_VIEWS,
   uploadField, uploadFieldsFromForm, type ReferenceView, type VerifiedUpload
@@ -184,6 +184,19 @@ vi.mock("@/lib/server/admin", () => {
   };
 });
 vi.mock("@/lib/server/image", () => ({ processImage: async (b: Uint8Array) => ({ bytes: b, issues: [] }) }));
+// Photo check (reference ⇄ product consistency): by default checked and consistent; tests change `photoCheck`.
+const photoCheck: { state: "ok" | "none" | "stale" | "blocked" } = { state: "ok" };
+vi.mock("@/lib/server/reference-ai", () => ({
+  consistencyFor: async () => photoCheck.state === "none" ? { check: null, stale: false, report: null, suggestions: null }
+    : { check: { fingerprint: "f" }, stale: photoCheck.state === "stale", suggestions: null,
+        report: photoCheck.state === "blocked"
+          ? { blocked: true, summary: "conflicts", items: [{ key: "size", label: "Size", state: "conflict", material: true, note: "The photos show 1 kg, the product is registered as 700 g." }] }
+          : { blocked: false, summary: "consistent", items: [] } },
+  checkReference: async () => ({ ok: true, reused: false }),
+  photoFingerprint: () => "f", referencePhotos: async () => [], saveCheck: async () => undefined, verifyReading: () => null
+}));
+const aiState: { state: string } = { state: "available" };
+vi.mock("@/lib/server/ai-guard", () => ({ aiServiceStatus: async () => ({ state: aiState.state, diag: null, retryAfterSeconds: null }) }));
 const envExtra: { CRON_SECRET?: string } = {};
 vi.mock("@/lib/server/env", () => ({ serverEnv: () => ({ SESSION_SECRET: SECRET, STORAGE_PROVIDER: "local", ...envExtra }) }));
 // In-memory private storage: write-once like the real providers.
@@ -222,6 +235,8 @@ vi.mock("@/lib/server/db", () => ({
       const sql = strings.join("?").replace(/\s+/g, " ");
       queries.push({ sql, values });
       if (/select product_id from public\.product_variants where id = \?/.test(sql)) return [{ product_id: "20000000-0000-4000-8000-000000000001" }];
+      // Edit product reads the current identity first (unchanged here, so no trusted reference is reopened).
+      if (/select v\.product_id, p\.brand, p\.name, v\.net_content as net, v\.name as variant/.test(sql)) return [{ product_id: "20000000-0000-4000-8000-000000000001", brand: "Nivea", name: "Body Lotion", net: "400 ml", variant: "Standard" }];
       if (/from public\.genuine_references r join public\.packaging_versions pv on pv\.id = r\.packaging_version_id join public\.reference_sources s/.test(sql)) return editRef;
       if (/select id, view, storage_path, bytes from public\.reference_assets/.test(sql)) return editAssets;
       if (/select id, kind, storage_path, bytes from public\.reference_provenance_assets/.test(sql)) return editProofs;
@@ -1086,7 +1101,7 @@ describe("Edit product", () => {
     const newBarcode = grant(fd, "barcode"); // add a missing optional view
     expect(decodeURIComponent(await outcome(updateProduct(fd)))).toContain(`/admin/variants/${VID}?ok=Product updated.`);
     expect(queries.find((q) => /^update public\.products set/.test(q.sql.trim()))?.values).toEqual(["a1000000-0000-4000-8000-000000000001", "Nivea", "Nourishing Body Lotion Plus", "personal_care", "20000000-0000-4000-8000-000000000001"]);
-    expect(queries.find((q) => /^update public\.product_variants set net_content/.test(q.sql.trim()))?.values).toEqual(["400 ml", "NG", VID]);
+    expect(queries.find((q) => /^update public\.product_variants set net_content/.test(q.sql.trim()))?.values).toEqual(["400 ml", "NG", "Standard", VID]); // no variant name typed → "Standard"
     const assetUpdates = queries.filter((q) => /update public\.reference_assets set storage_path/.test(q.sql));
     expect(assetUpdates.map((q) => q.values)).toEqual([[newBack, 1234, "e1000000-0000-4000-8000-000000000001"]]); // only Back
     expect(inserted("reference_assets").map((q) => [q.values[1], q.values[2]])).toEqual([[newBarcode, "barcode"]]);
@@ -1192,5 +1207,45 @@ describe("scan availability and delete", () => {
     const sqlText = readFileSync("supabase/migrations/20261123000010_safe_product_delete.sql", "utf8");
     expect(sqlText).toMatch(/if not public\.is_admin\(\) then\s+raise exception 'only an admin can delete a product'/);
     expect(sqlText).toMatch(/current_user not in \('authenticated', 'anon', 'service_role'\)/);
+  });
+});
+
+// ---------------------------------------------------------------- reference ⇄ product consistency gate (Phase 31)
+describe("verifying a reference requires a photo check without material conflicts", () => {
+  const form = () => {
+    const fd = new FormData();
+    fd.set("id", REF_ID); fd.set("back", "/admin/references"); fd.set("to", "verified"); fd.set("method", "Bought sealed and inspected");
+    return fd;
+  };
+  const verified = () => queries.some((q) => /update public\.genuine_references set status = 'verified'/.test(q.sql));
+  beforeEach(() => { queries.length = 0; assetViews = ["front", "back"]; currentSource = [{ source_type: "internal_verified" }]; photoCheck.state = "ok"; aiState.state = "available"; });
+  afterEach(() => { photoCheck.state = "ok"; aiState.state = "available"; });
+
+  it("material conflict (e.g. 1 kg Vanilla photos for a 700 g Instant Milk variant) → refused, with what differs", async () => {
+    photoCheck.state = "blocked";
+    const url = await outcome((await import("@/app/admin/actions")).reviewReference(form()));
+    expect(decodeURIComponent(url)).toContain("These photos don't match the product details. Size: The photos show 1 kg, the product is registered as 700 g.");
+    expect(verified()).toBe(false);
+  });
+  it("never checked, or photos changed since → refused (no silent approval)", async () => {
+    photoCheck.state = "none";
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("Check the photos against the product details before verifying.");
+    photoCheck.state = "stale";
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("The photos changed since they were checked.");
+    expect(verified()).toBe(false);
+  });
+  it("a manual comparison is accepted ONLY while the AI service is unavailable, and is recorded", async () => {
+    photoCheck.state = "none";
+    const fd = form(); fd.set("manualCheck", "confirmed");
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(fd)))).toContain("Check the photos"); // AI available: run the check
+    aiState.state = "unavailable";
+    const fd2 = form(); fd2.set("manualCheck", "confirmed");
+    expect(await outcome((await import("@/app/admin/actions")).reviewReference(fd2))).toContain("ok=");
+    expect(queries.some((q) => /'manual_consistency_check'/.test(q.sql))).toBe(true);
+    expect(verified()).toBe(true);
+  });
+  it("consistent photos → verification stays a deliberate human action (the check itself never changes status)", async () => {
+    expect(await outcome((await import("@/app/admin/actions")).reviewReference(form()))).toContain("ok=");
+    expect(verified()).toBe(true);
   });
 });

@@ -11,18 +11,27 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 type Errors = Partial<Record<"productName" | "notifyEmail" | "images" | "form", string>>;
 
+/** What the scan already read (server-side, from the stored scan): empty strings / null when it wasn't read. */
+export interface RequestPrefill { productName: string; manufacturerName: string; image: { id: string } | null }
+
 /**
  * Product not found — notify-us form + thank-you state (designs: mobile/desktop "Product not found" and "Thank you").
- * The scan's own photos are attached automatically; "Upload product image" adds up to 3 optional extra photos.
+ * Prefilled from the scan (product name, manufacturer, and the clearest product photo, attached by default and
+ * shown as a preview — removable or replaceable). Everything stays editable; nothing unknown is invented.
+ * "Upload product image" adds optional extra photos (scan photo + extras ≤ 3).
  * Email is prefilled for email-verified users (editable) and required so we can notify them.
  */
-export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail = "", header }: {
+export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail = "", header, prefill }: {
   scanId: string; alreadyRequested: boolean; defaultEmail?: string;
   /** Page heading shown above the form; the thank-you state replaces it. */
   header?: ReactNode;
+  prefill?: RequestPrefill;
 }) {
-  const [productName, setProductName] = useState("");
-  const [manufacturerName, setManufacturerName] = useState("");
+  // Initial values only: what the person types afterwards is never overwritten.
+  const [productName, setProductName] = useState(prefill?.productName ?? "");
+  const [manufacturerName, setManufacturerName] = useState(prefill?.manufacturerName ?? "");
+  const [scanImage, setScanImage] = useState<{ id: string } | null>(prefill?.image ?? null);
+  const replacing = useRef(false);
   const [email, setEmail] = useState(defaultEmail);
   const [files, setFiles] = useState<File[]>([]);
   const [state, setState] = useState<"idle" | "sending" | "done">(alreadyRequested ? "done" : "idle");
@@ -30,16 +39,22 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
   const fileInput = useRef<HTMLInputElement>(null);
   const uid = useId();
 
+  const keptScan = scanImage ? 1 : 0;
   function addFiles(list: FileList | null) {
     if (!list) return;
+    // "Replace" swaps the scan photo for the person's own photo; otherwise photos are added alongside it.
+    const dropScan = replacing.current && Array.from(list).some((f) => TYPES.includes(f.type) && f.size <= MAX_BYTES);
+    replacing.current = false;
+    const room = MAX_IMAGES - (dropScan ? 0 : keptScan);
     const next = [...files];
     let problem: string | undefined;
     for (const f of Array.from(list)) {
       if (!TYPES.includes(f.type)) { problem = "Use a JPG, PNG or WebP image."; continue; }
       if (f.size > MAX_BYTES) { problem = "Each image must be 10 MB or smaller."; continue; }
-      if (next.length >= MAX_IMAGES) { problem = `You can add up to ${MAX_IMAGES} images.`; break; }
+      if (next.length >= room) { problem = `You can add up to ${MAX_IMAGES} images.`; break; }
       if (!next.some((n) => n.name === f.name && n.size === f.size)) next.push(f);
     }
+    if (dropScan) setScanImage(null);
     setFiles(next);
     setErrors((e) => ({ ...e, images: problem }));
     if (fileInput.current) fileInput.current.value = "";
@@ -65,6 +80,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
     body.set("productName", productName.trim());
     if (manufacturerName.trim()) body.set("manufacturerName", manufacturerName.trim());
     body.set("notifyEmail", email.trim());
+    if (scanImage) body.set("scanImageId", scanImage.id); // the scan's own photo, by reference (copied server-side)
     for (const f of files) body.append("images", f);
     const res = await fetch(`/api/scans/${scanId}/request`, { method: "POST", body }).catch(() => null);
     if (res && (res.ok || res.status === 409)) return setState("done");
@@ -99,6 +115,23 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
       </div>
       <div className={styles.field}>
         <span className={styles.label} id={`${uid}-upload-label`}>Upload product image <span className={styles.optional}>(if available)</span></span>
+        {scanImage && (
+          <div className={styles.scanPhoto} data-testid="request-scan-photo">
+            <img src={`/api/scans/${scanId}/images/${scanImage.id}`} alt="Product photo from your scan" className={styles.scanThumb} data-testid="request-scan-photo-img" />
+            <span className={styles.scanPhotoText}>
+              <span className={styles.scanPhotoTitle}>Photo from your scan</span>
+              <span className={styles.hint}>Attached automatically</span>
+            </span>
+            <span className={styles.scanPhotoActions}>
+              <button type="button" className={styles.textBtn} data-testid="request-scan-photo-replace"
+                onClick={() => { replacing.current = true; fileInput.current?.click(); }}>Replace</button>
+              <button type="button" className={styles.fileRemove} aria-label="Remove the photo from your scan" data-testid="request-scan-photo-remove"
+                onClick={() => setScanImage(null)}>
+                <TrashIcon size={18} />
+              </button>
+            </span>
+          </div>
+        )}
         {files.length > 0 && (
           <ul className={styles.fileList} aria-label="Selected images" data-testid="request-files">
             {files.map((f, i) => (
@@ -112,7 +145,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
             ))}
           </ul>
         )}
-        {files.length < MAX_IMAGES && (
+        {files.length + keptScan < MAX_IMAGES && (
           <button type="button" className={styles.upload} onClick={() => fileInput.current?.click()} aria-describedby={`${uid}-upload-label`} data-testid="request-upload">
             <img src="/figma/upload-purple.svg" alt="" width={20} height={20} />Click to upload
           </button>
@@ -120,7 +153,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
         <input ref={fileInput} type="file" accept={TYPES.join(",")} multiple hidden onChange={(e) => addFiles(e.target.files)} data-testid="request-file-input" />
         {errors.images
           ? <p className={styles.error} data-testid="request-images-error">{errors.images}</p>
-          : <p className={styles.hint}>Photos from your scan are included automatically. Add up to {MAX_IMAGES} more (JPG, PNG or WebP, 10 MB each).</p>}
+          : <p className={styles.hint}>{scanImage ? `You can add up to ${MAX_IMAGES - 1} more (JPG, PNG or WebP, 10 MB each).` : `Add up to ${MAX_IMAGES} photos (JPG, PNG or WebP, 10 MB each).`}</p>}
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${uid}-email`}>Your email address</label>

@@ -244,3 +244,16 @@ a.metric:hover { border-color: var(--purple-200); }
 .dialog::backdrop { background: rgba(20, 16, 30, 0.35); }
 .dialog .h2 { margin-bottom: 6px; }
 .dialogActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+
+/* AI-assisted registration and the reference photo check (suggestions, never decisions). */
+.aiList { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.aiList li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.aiLabel { min-width: 130px; color: var(--muted); font-size: 12px; }
+.aiTag { font-size: 11px; color: var(--purple); background: var(--purple-50, #f3efff); border-radius: 100px; padding: 1px 8px; }
+.check { border-top: 1px solid var(--line, #eee); margin-top: 12px; padding-top: 12px; display: grid; gap: 8px; }
+.checkList { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.checkList li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.state_consistent { color: var(--green, #1f7a4d); }
+.state_conflict { color: var(--red, #c0392b); font-weight: 600; }
+.state_uncertain, .state_unreadable { color: var(--amber); }
+.state_missing { color: var(--muted); }

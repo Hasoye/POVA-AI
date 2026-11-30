@@ -1,5 +1,5 @@
 "use client";
-import type { CaptureRequest, EvidenceItem, NextView, ViewKind } from "@/lib/scan/evidence";
+import type { CaptureRequest, EvidenceItem, InspectionState, NextView, StructureConfidence, Surface, SurfaceProgress, ViewKind } from "@/lib/scan/evidence";
 import type { StageState } from "@/lib/scan/stages";
 
 export interface ScanView {
@@ -10,10 +10,16 @@ export interface ScanView {
   issues: string[];
   found: EvidenceItem[];
   request: CaptureRequest | null;
+  /** Surfaces this photo was confirmed to show (observed, never inferred from the request). */
+  surfaces: Surface[];
 }
 
 export interface Progress {
   items: { item: EvidenceItem; label: string; captured: boolean; required: boolean }[];
+  /** Physical surface coverage (server-computed): required surfaces and which are confirmed. */
+  surfaces: SurfaceProgress[];
+  surfacesComplete: boolean;
+  structure: StructureConfidence;
   sufficient: boolean;
   nextRequest: CaptureRequest | null;
   next: NextView | null;
@@ -24,35 +30,75 @@ export interface Progress {
   offerFallbacks: boolean;
   productName: string | null;
   imageCount: number;
-  lastImage: { id: string; usable: boolean; issues: string[] } | null;
+  /**
+   * The photo just sent. Received ≠ useful: usable = passed quality checks; newEvidence = the server found something
+   * new in it. duplicate: the same photo as one already analysed in this scan — its analysis was reused, no AI request.
+   */
+  lastImage: { id: string; usable: boolean; issues: string[]; duplicate?: boolean; newEvidence?: boolean } | null;
+  /** The server's autonomous inspection: the one instruction, evidence states and whether it is complete. */
+  inspection: InspectionState;
+  positiveAllowed: boolean;
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string) {
+  constructor(
+    public status: number,
+    public code: string,
+    /** Safe diagnostic code for AI service failures (e.g. "AI-404"); never internals. */
+    public diag: string | null = null,
+    public retryAfterSeconds: number | null = null
+  ) {
     super(code);
   }
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, credentials: "same-origin" });
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new ApiError(res.status, body.error ?? "request_failed");
+  const body = (await res.json().catch(() => ({}))) as { error?: string; diag?: string; retryAfterSeconds?: number | null };
+  if (!res.ok) throw new ApiError(res.status, body.error ?? "request_failed", body.diag ?? null, body.retryAfterSeconds ?? null);
   return body as T;
 }
+
+/** AI service problems (not the photo): the scanner pauses and makes no further requests until allowed. */
+export const AI_SERVICE_ERRORS = new Set(["ai_unavailable", "ai_rate_limited", "ai_temporarily_unavailable", "ai_budget_exhausted"]);
+export type AiServiceState = "available" | "unavailable" | "limited" | "paused";
 const post = <T,>(url: string, body?: unknown) =>
   call<T>(url, { method: "POST", headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
 
+/** UUID v4 for idempotency keys; crypto.randomUUID only exists in secure contexts (a phone on http://LAN-IP has none). */
+export function newKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x40;
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 export const api = {
-  session: () => call<{ authenticated: boolean; username?: string | null }>("/api/auth/session"),
-  createScan: () => post<{ scanId: string; authenticated: boolean; demo?: boolean }>("/api/scans"),
-  uploadImage: (scanId: string, file: Blob, source: "camera" | "gallery" | "guided", hint: string | null, replaces?: string) => {
+  session: () => call<{ authenticated: boolean; username?: string | null; demo?: boolean }>("/api/auth/session"),
+  /**
+   * Called on Start scan (or the first gallery photo) — never on page load. One key per scanning session: a repeated
+   * request returns the same scan to its owner and never creates a second one.
+   */
+  createScan: (sessionKey: string) =>
+    call<{ scanId: string; authenticated: boolean; demo?: boolean; reused?: boolean }>("/api/scans", { method: "POST", headers: { "idempotency-key": sessionKey } }),
+  /** Reload restore: status, and progress while the scan is still capturing. Read-only, no AI request. */
+  scanProgress: (scanId: string) => call<{ status: string; progress: Progress | null }>(`/api/scans/${scanId}/progress`),
+  aiStatus: () => call<{ state: AiServiceState; diag: string | null; retryAfterSeconds: number | null }>("/api/ai/status"),
+  /** One idempotency key per capture: a re-sent request can never cause a second analysis. */
+  uploadImage: (scanId: string, file: Blob, source: "camera" | "gallery" | "guided", hint: string | null, replaces?: string, signal?: AbortSignal) => {
     const fd = new FormData();
     fd.set("file", file, "capture.jpg");
     fd.set("source", source);
     if (hint) fd.set("hint", hint);
     if (replaces) fd.set("replaces", replaces);
-    return call<Progress>(`/api/scans/${scanId}/images`, { method: "POST", body: fd });
+    return call<Progress>(`/api/scans/${scanId}/images`, { method: "POST", body: fd, headers: { "idempotency-key": newKey() }, signal });
   },
+  /** The scanner held already-captured views for a while (nothing sent): lets the inspection move on. No AI call. */
+  held: (scanId: string, signal?: AbortSignal) => call<Progress>(`/api/scans/${scanId}/held`, { method: "POST", signal }),
+  /** "Can't find it?" for the barcode: the inspection moves on (never recorded as "not printed"). No AI request. */
+  skip: (scanId: string, objective: "barcode") => post<Progress>(`/api/scans/${scanId}/skip`, { objective }),
   removeImage: (scanId: string, imageId: string) => call<Progress>(`/api/scans/${scanId}/images/${imageId}`, { method: "DELETE" }),
   status: (scanId: string) => call<{ status: string; stages: StageState[] | null }>(`/api/scans/${scanId}/status`),
   analyze: (scanId: string) => post<{ status: "completed" | "awaiting_auth"; stages: StageState[] }>(`/api/scans/${scanId}/analyze`),
@@ -96,6 +142,28 @@ export const ERROR_TEXT: Record<string, string> = {
   too_many_images: "You've added the maximum number of photos for this scan.",
   username_taken: "That username is taken. Choose another.",
   not_found: "This scan has expired. Please start again.",
-  evidence_required: "We still need more evidence before we can verify this product. Follow the next step shown."
+  evidence_required: "We still need more evidence before we can verify this product. Follow the next step shown.",
+  // An unusable AI answer for this one photo — not a judgement on the photo's quality or on the product.
+  frame_unreadable: "We couldn't analyse that photo. Please try another view.",
+  ai_unavailable: "Verification service is unavailable.",
+  ai_rate_limited: "Verification limit reached. Try again later.",
+  ai_temporarily_unavailable: "Verification is temporarily unavailable.",
+  ai_budget_exhausted: "Verification limit reached. Try again later.",
+  analysis_in_progress: "Still checking the last photo.",
+  // Phase 31.2: contextual, recoverable messages instead of a generic error.
+  invalid_input: "Please check what you entered and try again.",
+  bad_origin: "This page is out of date. Reload it and try again.",
+  provider_error: "We couldn't check the code right now. Please try again in a moment.",
+  bad_state: "This scan has already moved on. Continuing where it is…",
+  internal_error: "Something went wrong on our side. Your photos are kept — please try again.",
+  session_pending: "That scan is already starting. Please try again.",
+  session_closed: "That scan has finished. Start a new scan.",
+  session_changed: "You signed in or out. Start a new scan.",
+  claim_failed: "You're verified, but this scan couldn't be linked to your account — it may have been started in another browser or has expired. Please scan the product again.",
+  analysis_failed: "We couldn't finish checking this product. Please scan it again.",
+  analysis_slow: "Checking is taking longer than usual. Please try again in a moment.",
+  network: "We couldn't reach P.O.V.A. Check your connection and try again."
 };
-export const errorText = (e: unknown) => (e instanceof ApiError ? ERROR_TEXT[e.code] : undefined) ?? "Something went wrong. Please try again.";
+/** Never a bare "something went wrong": a network failure says so; an unknown code still offers a way forward. */
+export const errorText = (e: unknown) =>
+  (e instanceof ApiError ? ERROR_TEXT[e.code] : ERROR_TEXT.network) ?? "Something went wrong. Please try again.";

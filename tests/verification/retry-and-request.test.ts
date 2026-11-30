@@ -9,7 +9,7 @@ describe("retry checklist (shared by mobile sheet and desktop retry card)", () =
     expect(items).toEqual([RETRY_TIPS.glare, "Show the back label", "Make sure all text and labels are visible"]);
   });
   it("dynamic: different failures give different guidance", () => {
-    expect(retryChecklist(["too_far"], null)[0]).toMatch(/Move closer/);
+    expect(retryChecklist(["too_far"], null)[0]).toMatch(/slightly closer/);
     expect(retryChecklist(["blur"], null)[0]).toMatch(/steady/);
     expect(retryChecklist(["out_of_frame"], null)[0]).toMatch(/inside the frame/);
   });

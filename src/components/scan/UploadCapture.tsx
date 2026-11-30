@@ -3,18 +3,19 @@ import { useRef, useState } from "react";
 import { FOUND_LABELS, nextView, QUALITY_GUIDANCE, retryChecklist, verificationEligibility, type QualityIssue } from "@/lib/scan/evidence";
 import { AiChecks } from "./AiChecks";
 import { RetryCard } from "./RetryCard";
-import { api, errorText, fileToJpeg, type Progress, type ScanView } from "./api";
+import { api, ApiError, errorText, fileToJpeg, type Progress, type ScanView } from "./api";
 import { CheckIcon, CrossIcon, TrashIcon } from "../Icons";
 import styles from "./Capture.module.css";
 
 /** Display order: views keep a stable place, so a replaced photo doesn't jump to the end. */
-const VIEW_ORDER = ["front", "back", "side", "barcode", "manufacturer", "expiry", "extra"];
+const VIEW_ORDER = ["front", "back", "side", "top", "bottom", "cap", "seal", "barcode", "manufacturer", "expiry", "extra"];
 
 /** The one upload icon used for every "add a photo" action (upload, replace, retake, needed-next slot). */
 const UploadIcon = ({ size = 20 }: { size?: number }) => <img src="/figma/upload-purple.svg" width={size} height={size} alt="" className={styles.uploadIcon} />;
 
 type Busy = { kind: "upload"; preview: string } | { kind: "replace"; id: string; preview: string } | { kind: "remove"; id: string } | null;
 
+const withCode = (text: string, diag: string | null) => (diag ? `${text} Code ${diag}.` : text);
 const issueText = (issues: string[]) => [...new Set(issues.map((i) => QUALITY_GUIDANCE[i as QualityIssue] ?? "Use a clearer photo."))];
 
 /**
@@ -26,12 +27,17 @@ const issueText = (issues: string[]) => [...new Set(issues.map((i) => QUALITY_GU
 export function UploadCapture(props: {
   /** DEMO_MODE: show the "not uploaded or saved" notice. */
   demo?: boolean;
-  scanId: string;
+  /** null until the first photo is added: that first upload creates this session's scan (via ensureScan). */
+  scanId: string | null;
+  /** Creates (or returns) this session's scan, single-flight in the parent; null when it couldn't. */
+  ensureScan: () => Promise<string | null>;
   progress: Progress | null;
   onProgress: (p: Progress) => void;
   onVerify: () => void;
   /** Mobile only: return to camera scanning, which stays the primary path there. */
   onUseCamera?: () => void;
+  /** An AI service problem found outside this screen (a verification attempt, or the status check). */
+  serviceError?: { code: string; diag: string | null; retryAfterSeconds: number | null; at: number } | null;
   /** Local photo previews by image id, shared with the camera scanner (lifted to ScanFlow). */
   previews: Record<string, string>;
   setPreviews: React.Dispatch<React.SetStateAction<Record<string, string>>>;
@@ -44,13 +50,22 @@ export function UploadCapture(props: {
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<ScanView | null>(null);
   const [announce, setAnnounce] = useState("");
+  // Service problems reported by the parent show here, with their safe code (never as a photo problem).
+  const serviceError = props.serviceError;
+  const [shownService, setShownService] = useState<number | null>(null);
+  if (serviceError && shownService !== serviceError.at) {
+    setShownService(serviceError.at);
+    setError(withCode(errorText(new ApiError(503, serviceError.code)), serviceError.diag));
+  }
 
 
   const views = progress?.images ?? [];
   const ordered = [...views].sort((a, b) => VIEW_ORDER.indexOf(a.view) - VIEW_ORDER.indexOf(b.view));
   // Same rule the server enforces on the verify endpoint (verificationEligibility), over server-computed progress.
   const eligibility = progress ? verificationEligibility(progress) : null;
-  const sufficient = eligibility?.mode === "complete";
+  // Desktop upload keeps its one "Verify now" step, offered as soon as the server's inspection says nothing further is
+  // reasonably obtainable (complete, or complete with limitations) — never a separate "continue without…" choice.
+  const sufficient = eligibility?.mode === "complete" || eligibility?.mode === "with_limitations";
   const next = progress ? progress.next : nextView(null, new Set(), ["product_identity", "packaging", "barcode", "manufacturer"], 0);
   const latest = views.at(-1);
   const retake = latest && !latest.usable ? latest : null;
@@ -74,7 +89,9 @@ export function UploadCapture(props: {
       preview = URL.createObjectURL(jpeg);
       setBusy(target ? { kind: "replace", id: target.id, preview } : { kind: "upload", preview });
       const hint = target ? target.request : next?.request ?? "show_front";
-      const p = await api.uploadImage(scanId, jpeg, "gallery", hint, target?.id);
+      const id0 = scanId ?? (await props.ensureScan());
+      if (!id0) return; // the parent shows why (e.g. too many new scans); nothing was uploaded
+      const p = await api.uploadImage(id0, jpeg, "gallery", hint, target?.id);
       const id = p.lastImage?.id;
       const added = preview;
       setPreviews((prev) => {
@@ -88,7 +105,7 @@ export function UploadCapture(props: {
       const view = p.images.find((v) => v.id === id);
       setAnnounce(view ? (view.usable ? `${view.label} added.` : `${view.label} needs a retake.`) + (p.sufficient ? " Ready to verify." : p.next ? ` ${p.next.title}.` : "") : "");
     } catch (e) {
-      setError(decoded ? errorText(e) : "We couldn't read that file. Use a JPEG, PNG or WebP photo.");
+      setError(decoded ? withCode(errorText(e), e instanceof ApiError ? e.diag : null) : "We couldn't read that file. Use a JPEG, PNG or WebP photo.");
     } finally {
       if (preview) URL.revokeObjectURL(preview);
       setBusy(null);
@@ -97,6 +114,7 @@ export function UploadCapture(props: {
   }
 
   async function remove(v: ScanView) {
+    if (!scanId) return;
     setError(null);
     setBusy({ kind: "remove", id: v.id });
     try {
@@ -217,13 +235,6 @@ export function UploadCapture(props: {
                 </div>
               ) : null}
 
-              {eligibility?.mode === "without_barcode" && !retake && (
-                <p className={styles.fallback}>
-                  Still can&apos;t get a clear barcode photo?{" "}
-                  <button className={styles.textLink} onClick={props.onVerify} disabled={working} data-testid="continue-without-barcode">Verify with the evidence we have</button>
-                  {" "}— the result will show that the barcode wasn&apos;t checked.
-                </p>
-              )}
             </div>
           </>
         )}

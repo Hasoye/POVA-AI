@@ -112,7 +112,8 @@ export interface EvidenceConflict {
     | "counterfeit_vs_legitimate"
     | "barcode_vs_packaging"
     | "visual_vs_text"
-    | "trusted_sources_disagree";
+    | "trusted_sources_disagree"
+    | "photo_details_disagree";
   description: string;
   resolution: "resolved" | "unresolved";
   resolvedBy?: string;
@@ -170,5 +171,17 @@ export interface VerificationResult {
     conflicts: EvidenceConflict[];
     discarded: DiscardedEvidence[];
     aiOutputValid: boolean;
+    /** What the inspection collected and could not establish (absent on results stored before 2026-11-26). */
+    inspection?: InspectionAudit;
+    /** Internal: catalogue matching outcome and per-candidate reasons (staff/audit only). */
+    identityMatch?: { status: string; plausible: string[]; candidates: { variantId: string; decision: string; score: number; reasons: string[] }[] };
   };
+}
+
+/** The physical inspection as it stood when verification started. Never evidence of authenticity by itself. */
+export interface InspectionAudit {
+  completion: "all_evidence" | "no_further_opportunities" | "budget" | null;
+  summary: { detail: string; label: string; state: string; stateLabel: string }[];
+  limitations: { code: string; text: string }[];
+  positiveAllowed: boolean;
 }

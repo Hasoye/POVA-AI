@@ -1,0 +1,378 @@
+// AI request protection — end to end through the REAL server (production build) against a MOCKED Gemini network.
+// No live Gemini quota is used. Each scenario restarts the server (the circuit breaker is per process) and counts
+// exactly how many generation requests reached the "provider".
+//
+//   npm run build && npm run test:ai-protection
+//
+// Cross-platform (Windows/macOS/Linux): needs PostgreSQL reachable at TEST_DATABASE_URL (default
+// postgres://postgres:postgres@127.0.0.1:5432) — it creates and drops its own disposable database "pova_ai_protect".
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import path from "node:path";
+import postgres from "postgres";
+import sharp from "sharp";
+
+const ROOT = process.cwd();
+const BASE_DB = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5432";
+const DB = "pova_ai_protect";
+const withDb = (db: string) => { const u = new URL(BASE_DB); u.pathname = `/${db}`; return u.toString(); };
+const DB_URL = withDb(DB);
+const STORAGE = path.join(".data", "ai-protect");
+const MOCK_PORT = 3398;
+const APP_PORT = 3303;
+const APP = `http://127.0.0.1:${APP_PORT}`;
+const KEY = `mock-key-${randomUUID()}`; // must never appear in logs or responses
+const problems: string[] = [];
+const check = (ok: boolean, msg: string) => { if (!ok) problems.push(msg); console.log(`${ok ? "  ok" : "  FAIL"} - ${msg}`); };
+
+// ---------------------------------------------------------------- mock Gemini
+type Mode = { models: number; generate: "ok" | number | "malformed-once" | "compare-503"; retryAfter?: string };
+let mode: Mode = { models: 200, generate: "ok" };
+const calls = { models: 0, generate: 0, frame: 0, compare: 0, extract: 0 };
+let malformedServed = false;
+
+async function frameAnswer(b64: string) {
+  // "Sees" the photo: the Demo Dairy back has a wide saturated blue band; the front has none.
+  const { data } = await sharp(Buffer.from(b64, "base64")).resize(60, 80, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let blue = 0;
+  for (let i = 0; i < data.length; i += 3) if ((data[i + 2] ?? 0) > (data[i] ?? 0) + 80) blue++;
+  const back = blue / (data.length / 3) > 0.08;
+  return back
+    ? { issues: [], found: ["barcode", "manufacturer", "batch_expiry"], packagingType: "box_carton", packagingConfidence: "high", surfaces: [{ surface: "back", confidence: "high", visibility: "full" }],
+        barcode: "6151100000017", observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: "500 ml", manufacturer: "Demo Dairy Ltd" } }
+    : { issues: [], found: ["product_identity", "packaging"], packagingType: "box_carton", packagingConfidence: "high", surfaces: [{ surface: "front", confidence: "high", visibility: "full" }],
+        barcode: null, observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: "500 ml", manufacturer: null } };
+}
+function compareAnswer(data: { packagingVersions: { id: string; referenceIds: string[] }[] }, scanIds: string[]) {
+  return { schemaVersion: "1", evidenceQuality: "good", groupsCompared: ["identity", "packaging", "text", "production"],
+    versionComparisons: data.packagingVersions.map((v) => ({ packagingVersionId: v.id, referenceIds: v.referenceIds, match: "strong", mismatches: [] })),
+    counterfeitMatches: [], textAgreement: "strong", alternativeExplanations: [], proposedAssessment: "strong_match", confidence: "high", recommendedNextCapture: null, _ids: scanIds.length };
+}
+const mock = createServer((req: IncomingMessage, res: ServerResponse) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", async () => {
+    const send = (status: number, json: unknown, headers: Record<string, string> = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(json)); };
+    if (req.headers["x-goog-api-key"] !== KEY) return send(401, { error: { status: "UNAUTHENTICATED" } });
+    if (req.method === "GET") {
+      calls.models++;
+      return mode.models === 200 ? send(200, { name: "models/gemini-3.5-flash-lite", supportedGenerationMethods: ["generateContent", "countTokens"] }) : send(mode.models, { error: { status: "NOT_FOUND" } });
+    }
+    calls.generate++;
+    const b = JSON.parse(body) as { systemInstruction: { parts: { text: string }[] }; contents: { parts: { text?: string; inline_data?: { data: string } }[] }[]; generationConfig: Record<string, unknown> };
+    if ("temperature" in b.generationConfig) problems.push("deprecated sampling parameter sent");
+    const isFrame = b.systemInstruction.parts[0]?.text.includes("ONE photo");
+    const isExtract = b.systemInstruction.parts[0]?.text.includes("catalogue registration form");
+    if (isExtract) {
+      calls.extract++;
+      const nv = { value: null, status: "not_visible", view: "none" };
+      const d = { text: null, day: null, month: null, year: null, status: "not_visible", view: "none" };
+      const x = { productName: { value: "Yoghurt Drink", status: "read", view: "front" }, brand: { value: "Demo Dairy", status: "read", view: "front" }, variant: nv,
+        netContent: { value: "500 ml", status: "read", view: "front" }, manufacturer: nv, countryOfManufacture: nv, category: { value: "packaged_food", status: "read" },
+        barcodes: [], batchLot: nv, manufactured: d, expiry: { ...d, text: "EXP 08/2028", month: 8, year: 2028, status: "read", view: "front" },
+        securityMarkings: [], regulatoryMarkings: [], otherIdentifiers: [] };
+      return send(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(x) }] }, finishReason: "STOP" }] });
+    }
+    if (isFrame) calls.frame++; else calls.compare++;
+    const g = mode.generate;
+    if (typeof g === "number") return send(g, { error: { code: g, status: g === 404 ? "NOT_FOUND" : g === 429 ? "RESOURCE_EXHAUSTED" : "UNAVAILABLE", message: `models/x is not found for API version v1beta, or is not supported for generateContent. key=${KEY}` } }, mode.retryAfter ? { "retry-after": mode.retryAfter } : {});
+    if (g === "compare-503" && !isFrame) return send(503, { error: { status: "UNAVAILABLE" } });
+    if (g === "malformed-once" && !malformedServed) { malformedServed = true; return send(200, { candidates: [{ content: { parts: [{ text: "definitely not json" }] } }] }); }
+    const parts = b.contents[0]?.parts ?? [];
+    let out: unknown;
+    if (isFrame) out = await frameAnswer(parts.find((p) => p.inline_data)?.inline_data?.data ?? "");
+    else out = compareAnswer(JSON.parse((parts.at(-1)?.text ?? "").split("\n").slice(1).join("\n")), parts.filter((p) => p.text?.startsWith("SCAN IMAGE")).map((p) => p.text ?? ""));
+    if (!isFrame) delete (out as { _ids?: number })._ids;
+    send(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 50, totalTokenCount: 1050 } });
+  });
+});
+
+// ---------------------------------------------------------------- app server per scenario
+let app: ChildProcess | null = null;
+let appLog = "";
+let allLogs = "";
+async function startApp(env: Record<string, string> = {}) {
+  await stopApp();
+  appLog = "";
+  app = spawn(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "start", "-p", String(APP_PORT)], {
+    cwd: ROOT,
+    env: {
+      ...process.env, NODE_ENV: "production", APP_ENV: "test", DATABASE_URL: DB_URL, SESSION_SECRET: `ai-protect-${randomUUID()}${randomUUID()}`,
+      AUTH_PROVIDER: "dev", STORAGE_PROVIDER: "local", LOCAL_STORAGE_DIR: STORAGE, TRUST_PROXY_HEADERS: "1",
+      AI_PROVIDER: "gemini", AI_MODEL_ID: "gemini-3.5-flash-lite", AI_PROVIDER_API_KEY: KEY, GEMINI_API_BASE_URL: `http://127.0.0.1:${MOCK_PORT}/v1beta/models`,
+      AI_BUDGET_PER_SCAN: "10", AI_BUDGET_PER_MINUTE: "1000", AI_BUDGET_PER_DAY: "100000", AI_MAX_RETRIES: "1", ...env
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  app.stdout?.on("data", (d) => { appLog += d; allLogs += d; });
+  app.stderr?.on("data", (d) => { appLog += d; allLogs += d; });
+  for (let i = 0; i < 80; i++) {
+    try { if ((await fetch(`${APP}/`)).ok) return; } catch { /* starting */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`app did not start:\n${appLog.slice(-2000)}`);
+}
+async function stopApp() {
+  if (!app) return;
+  const p = app;
+  app = null;
+  p.kill();
+  await new Promise((r) => p.once("exit", r));
+}
+const sql = postgres(withDb("postgres"), { onnotice: () => undefined, max: 1 });
+async function resetCounters() {
+  const db = postgres(DB_URL, { onnotice: () => undefined, max: 1 });
+  await db`delete from public.rate_limits where bucket like 'ai:%'`;
+  await db.end();
+  calls.models = calls.generate = calls.frame = calls.compare = calls.extract = 0;
+  malformedServed = false;
+}
+
+// ---------------------------------------------------------------- a scanning client
+class Client {
+  cookie = "";
+  ip = `10.9.${(Math.random() * 250) | 0}.${1 + ((Math.random() * 250) | 0)}`;
+  async req(p: string, init: RequestInit = {}) {
+    const res = await fetch(`${APP}${p}`, { ...init, headers: { origin: APP, "x-forwarded-for": this.ip, cookie: this.cookie, ...(init.headers as Record<string, string> ?? {}) } });
+    const set = res.headers.getSetCookie?.() ?? [];
+    for (const c of set) { const kv = c.split(";")[0] ?? ""; const name = kv.split("=")[0]; this.cookie = [...this.cookie.split("; ").filter((x) => x && !x.startsWith(`${name}=`)), kv].join("; "); }
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  }
+  async scan() { const r = await this.req("/api/scans", { method: "POST" }); return r.body.scanId as string; }
+  upload(scanId: string, bytes: Buffer, key?: string) {
+    const fd = new FormData();
+    fd.set("file", new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }), "p.jpg");
+    fd.set("source", "camera");
+    fd.set("hint", "show_front");
+    return this.req(`/api/scans/${scanId}/images`, { method: "POST", body: fd, headers: key ? { "idempotency-key": key } : {} });
+  }
+}
+const FRONT = readFileSync(path.join("tests", "e2e", "fixtures", "product.jpg"));
+const BACK = readFileSync(path.join("tests", "e2e", "fixtures", "real", "genuine-back.jpg"));
+/** Distinct photos of the front (so the duplicate check doesn't hide requests in these scenarios). */
+async function frontVariant(i: number) {
+  const marks = [0, 1, 2, 3].map((k) => {
+    const x = 40 + ((i * 197 + k * 331) % 900), y = 60 + ((i * 263 + k * 151) % 1000);
+    return { input: { create: { width: 220, height: 220, channels: 3 as const, background: k % 2 ? "#202060" : "#c03030" } }, left: x, top: y };
+  });
+  return sharp(FRONT).composite(marks).jpeg({ quality: 85 }).toBuffer();
+}
+
+// ---------------------------------------------------------------- scenarios
+async function scenario(name: string, fn: () => Promise<void>, env: Record<string, string> = {}, m: Mode = { models: 200, generate: "ok" }) {
+  console.log(`\n# ${name}`);
+  mode = m;
+  await resetCounters();
+  await startApp(env);
+  try { await fn(); } catch (e) { problems.push(`${name}: ${e instanceof Error ? e.message : e}`); console.log(`  FAIL - ${e}`); }
+}
+
+async function main() {
+  // Disposable database with the fictional demo catalogue.
+  await sql.unsafe(`drop database if exists ${DB}`);
+  rmSync(STORAGE, { recursive: true, force: true });
+  const built = spawnSync(process.execPath, ["scripts/dev-db.ts", DB, STORAGE, "--demo"], { env: { ...process.env, DATABASE_URL: DB_URL }, stdio: "inherit" });
+  if (built.status !== 0) throw new Error("could not build the test database");
+  await new Promise<void>((r) => mock.listen(MOCK_PORT, "127.0.0.1", () => r()));
+
+  await scenario("1. The incident: model listed but generation returns 404 — ten photos in a row", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const results = [];
+    for (let i = 0; i < 10; i++) results.push(await c.upload(id, await frontVariant(i)));
+    check(results[0]?.status === 503 && results[0]?.body.error === "ai_unavailable" && results[0]?.body.diag === "AI-404", "first photo: 503 ai_unavailable, Code AI-404 (not a photo-quality message)");
+    check(results.every((r) => r.body.error === "ai_unavailable"), "all ten answered 'service unavailable', none as 'couldn't read that photo'");
+    check(calls.generate === 1, `exactly ONE generation request reached the provider (got ${calls.generate})`);
+    check(calls.models === 1, `one metadata check, cached (got ${calls.models})`);
+    const st = await c.req("/api/ai/status");
+    check(st.body.state === "unavailable" && st.body.diag === "AI-404", "status: unavailable (AI-404) for the next scan, before any photo");
+    const db = postgres(DB_URL, { max: 1 });
+    const [{ n } = { n: -1 }] = await db<{ n: number }[]>`select count(*)::int as n from public.scan_images where scan_id = ${id}`;
+    await db.end();
+    check(n === 0, "no failed photo was kept as evidence");
+  }, {}, { models: 200, generate: 404 });
+
+  await scenario("2. Model not in the catalogue (preflight 404): no generation request at all", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    for (let i = 0; i < 3; i++) await c.upload(id, await frontVariant(i));
+    check(calls.generate === 0, `no generation requests (got ${calls.generate})`);
+    const st = await c.req("/api/ai/status");
+    check(st.body.state === "unavailable", "status: unavailable");
+  }, {}, { models: 404, generate: "ok" });
+
+  await scenario("3. 401 / 403: classified, never retried", async () => {
+    for (const code of [401, 403]) {
+      mode = { models: 200, generate: code };
+      await resetCounters();
+      await startApp();
+      const c = new Client();
+      const id = await c.scan();
+      const r1 = await c.upload(id, await frontVariant(1));
+      const r2 = await c.upload(id, await frontVariant(2));
+      check(r1.body.error === "ai_unavailable" && r1.body.diag === `AI-${code}` && r2.body.error === "ai_unavailable", `${code}: ai_unavailable, Code AI-${code}`);
+      check(calls.generate === 1, `${code}: one request in total (got ${calls.generate})`);
+    }
+  });
+
+  await scenario("4. 429 with Retry-After: no immediate retry; submissions paused", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const r = await c.upload(id, await frontVariant(1));
+    check(r.status === 429 && r.body.error === "ai_rate_limited" && Number(r.body.retryAfterSeconds) >= 30, `429 → ai_rate_limited, retry after ${r.body.retryAfterSeconds}s`);
+    for (let i = 2; i < 7; i++) await c.upload(id, await frontVariant(i));
+    check(calls.generate === 1, `no retry and no further requests while paused (got ${calls.generate})`);
+    check((await c.req("/api/ai/status")).body.state === "limited", "status: limited");
+  }, {}, { models: 200, generate: 429, retryAfter: "40" });
+
+  await scenario("5. 503 outage: bounded retries, then the circuit opens", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    for (let i = 0; i < 10; i++) await c.upload(id, await frontVariant(i));
+    check(calls.generate <= 3, `ten photos → at most 3 requests (1 retry + circuit after 3 failures) — got ${calls.generate}`);
+    const r = await c.upload(id, await frontVariant(11));
+    check(r.body.error === "ai_temporarily_unavailable", "later photos: ai_temporarily_unavailable without sending");
+  }, {}, { models: 200, generate: 503 });
+
+  await scenario("6. Malformed answer: one counted retry, then success", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const r = await c.upload(id, FRONT);
+    check(r.status === 200, "photo accepted after one retry");
+    check(calls.generate === 2, `retry counted: 2 requests (got ${calls.generate})`);
+    const db = postgres(DB_URL, { max: 1 });
+    const [{ hits } = { hits: 0 }] = await db<{ hits: number }[]>`select hits from public.rate_limits where bucket = ${`ai:scan:${id}`}`;
+    await db.end();
+    check(hits === 2, `both attempts counted in the scan budget (got ${hits})`);
+  }, {}, { models: 200, generate: "malformed-once" });
+
+  await scenario("7. Duplicates and idempotency: the same photo / the same request never costs twice", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const a = await c.upload(id, FRONT);
+    const b = await c.upload(id, FRONT);
+    check(a.status === 200 && b.status === 200 && (b.body.lastImage as { duplicate?: boolean })?.duplicate === true
+      && (b.body.lastImage as { id: string }).id !== (a.body.lastImage as { id: string }).id && b.body.imageCount === 2,
+      "the same photo again → kept as its own photo, analysis reused (duplicate), no request");
+    const key = randomUUID();
+    const v = await frontVariant(3);
+    const [x, y] = await Promise.all([c.upload(id, v, key), c.upload(id, v, key)]);
+    const z = await c.upload(id, v, key);
+    check([x.status, y.status].sort().join(",") === "200,409" && z.status === 200, `same idempotency key: one analysis, the concurrent repeat is 'in progress', a later repeat gets the first answer (${x.status},${y.status},${z.status})`);
+    check(calls.frame === 2, `only 2 frame analyses for 5 submissions (got ${calls.frame})`);
+  });
+
+  await scenario("8. Budgets: per scan (keeping one for verification) and global per minute under concurrency", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const out = [];
+    for (let i = 0; i < 6; i++) out.push(await c.upload(id, await frontVariant(i)));
+    const refused = out.filter((r) => r.body.error === "ai_budget_exhausted");
+    check(calls.frame === 3, `per-scan budget 4 → 3 frame analyses (1 kept for verification) — got ${calls.frame}`);
+    check(refused.length === 3 && refused.every((r) => r.status === 429), "the rest refused with ai_budget_exhausted, nothing sent");
+    // Global per-minute budget (5) with 12 concurrent photos from 12 scans.
+    await resetCounters();
+    const clients = Array.from({ length: 12 }, () => new Client());
+    const ids = await Promise.all(clients.map((k) => k.scan()));
+    const all = await Promise.all(clients.map(async (k, i) => k.upload(ids[i] as string, await frontVariant(100 + i))));
+    check(calls.generate === 5, `12 concurrent submissions, per-minute budget 5 → exactly 5 requests (got ${calls.generate})`);
+    check(all.filter((r) => r.body.error === "ai_budget_exhausted").length === 7, "7 refused before sending");
+  }, { AI_BUDGET_PER_SCAN: "4", AI_BUDGET_PER_MINUTE: "5" });
+
+  await scenario("9. Verification during an outage: no verdict, evidence kept, then a later explicit retry works", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    check((await c.upload(id, FRONT)).status === 200, "front accepted");
+    const back = await c.upload(id, BACK);
+    check(back.status === 200 && (back.body as { sufficient?: boolean }).sufficient === true, "back accepted; evidence and surfaces sufficient");
+    mode = { models: 200, generate: "compare-503" };
+    const v = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    check(v.status === 503 && v.body.error === "ai_temporarily_unavailable", `verification → ai_temporarily_unavailable (got ${v.status} ${v.body.error})`);
+    const db = postgres(DB_URL, { max: 1 });
+    const [s] = await db<{ status: string; results: number; images: number }[]>`select status, (select count(*)::int from public.verification_results where scan_id = ${id}) as results,
+      (select count(*)::int from public.scan_images where scan_id = ${id} and usable) as images from public.scans where id = ${id}`;
+    check(s?.status === "capturing" && s?.results === 0, "no verification result stored; scan back to capturing");
+    check(s?.images === 2, "both photos (front + back evidence) kept");
+    check(calls.compare === 2, `comparison: one request + one retry (got ${calls.compare})`);
+    mode = { models: 200, generate: "ok" };
+    await new Promise((r) => setTimeout(r, 200));
+    const again = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    const [s2] = await db<{ results: number }[]>`select (select count(*)::int from public.verification_results where scan_id = ${id}) as results`;
+    await db.end();
+    check(again.status === 200 && s2?.results === 1, `explicit retry after recovery verifies (status ${again.status})`);
+  });
+
+  await scenario("10. Verification can't bypass the generation budget", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    await c.upload(id, FRONT);
+    await c.upload(id, BACK);
+    const db = postgres(DB_URL, { max: 1 });
+    await db`update public.rate_limits set hits = 100000 where bucket = 'ai:gen'`; // daily budget used up elsewhere
+    const v = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    const [s] = await db<{ results: number; status: string }[]>`select status, (select count(*)::int from public.verification_results where scan_id = ${id}) as results from public.scans where id = ${id}`;
+    await db.end();
+    check(v.status === 429 && v.body.error === "ai_budget_exhausted", `verification refused: ai_budget_exhausted (got ${v.status} ${v.body.error})`);
+    check(calls.compare === 0 && s?.results === 0 && s?.status === "capturing", "no comparison request, no verdict, scan kept");
+  }, { AI_BUDGET_PER_DAY: "5" });
+
+  await scenario("11. Admin registration reads: admin only, one request per photo set (reused), own daily budget", async () => {
+    const anon = new Client();
+    check((await anon.req("/api/admin/extract", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens: [] }) })).status === 401, "not signed in → 401");
+    const staff = async (email: string) => {
+      const c = new Client();
+      await c.req("/api/admin/login/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
+      const otp = await c.req(`/api/dev/otp?channel=email&value=${encodeURIComponent(email)}`);
+      const v = await c.req("/api/admin/login/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, code: otp.body.code }) });
+      if (v.status !== 200) throw new Error(`staff sign-in failed for ${email}: ${v.status}`);
+      return c;
+    };
+    const upload = async (c: Client, bytes: Buffer) => {
+      const start = await c.req("/api/admin/uploads", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ use: "reference", view: "front", type: "image/jpeg", size: bytes.length }) });
+      const up = start.body.upload as { url: string; headers: Record<string, string> };
+      await c.req(up.url, { method: "PUT", body: new Uint8Array(bytes), headers: up.headers });
+      const done = await c.req("/api/admin/uploads/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: start.body.token }) });
+      return done.body.token as string;
+    };
+    const extract = (c: Client, tokens: string[]) => c.req("/api/admin/extract", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens }) });
+    const reviewer = await staff("dev-reviewer@pova.test");
+    const rt = await upload(reviewer, await frontVariant(1));
+    check((await extract(reviewer, [rt])).status === 403, "reviewer (not admin) → 403, nothing sent");
+    const admin = await staff("dev-admin@pova.test");
+    const t1 = await upload(admin, await frontVariant(1));
+    const a = await extract(admin, [t1]);
+    const s = a.body.suggestions as { brand?: { value: string }; expiry?: { date: { iso: string; precision: string } } } | undefined;
+    check(a.status === 200 && s?.brand?.value === "Demo Dairy" && s.expiry?.date?.precision === "month" && s.expiry.date.iso === "2028-08-01", "admin → suggestions (EXP 08/2028 kept at month precision)");
+    const again = await extract(admin, [t1]);
+    check(again.status === 200 && again.body.reused === true && calls.extract === 1, `same photos again → reused, still 1 request (got ${calls.extract})`);
+    const t2 = await upload(admin, await frontVariant(2));
+    check((await extract(admin, [t2])).status === 200 && calls.extract === 2, "new photos → a second request");
+    const t3 = await upload(admin, await frontVariant(3));
+    const over = await extract(admin, [t3]);
+    check(over.status === 429 && over.body.error === "ai_budget_exhausted" && calls.extract === 2, `admin daily budget (2) → refused before sending (got ${over.status}, ${calls.extract} requests)`);
+    check(calls.frame === 0 && calls.compare === 0, "admin reads never count as scan analyses");
+    const db = postgres(DB_URL, { max: 1 });
+    const [{ n } = { n: -1 }] = await db<{ n: number }[]>`select coalesce(sum(hits), 0)::int as n from public.rate_limits where bucket = 'ai:admin'`;
+    await db.end();
+    check(n === 2, `admin usage is observable separately (ai:admin = ${n})`);
+  }, { AI_BUDGET_ADMIN_PER_DAY: "2" });
+
+  await stopApp();
+  // Secrets: the key never appears in server output (incl. the mock's error message, which echoed it) or responses.
+  check(!allLogs.includes(KEY), "the API key never appears in the server logs of any scenario");
+  check(/\[ai:gemini\] frame model=gemini-3\.5-flash-lite AI-404 code=model_unavailable/.test(allLogs), "failed attempts are logged with model, safe code and classification");
+}
+
+main()
+  .catch((e) => problems.push(String(e)))
+  .finally(async () => {
+    await stopApp();
+    mock.close();
+    await sql.unsafe(`drop database if exists ${DB}`).catch(() => undefined);
+    await sql.end();
+    rmSync(STORAGE, { recursive: true, force: true });
+    if (problems.length) { console.error(`\nAI PROTECTION TEST FAILED:\n- ${problems.join("\n- ")}`); process.exit(1); }
+    console.log("\nAI PROTECTION TEST PASSED (mocked provider network; no live Gemini requests)");
+  });

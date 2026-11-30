@@ -3,6 +3,7 @@ import { expect, test } from "./pw";
 import { devOtp, enterOtp, expectNoManualBarcodeEntry, noHorizontalOverflow, solidPng, uniq, uploadFrontAndBack } from "./helpers";
 
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
+const BACK = path.join(import.meta.dirname, "fixtures", "real", "genuine-back.jpg");
 
 test("desktop: landing → upload → analysis → verify by phone → Strong Match result", async ({ page }) => {
   await page.goto("/");
@@ -48,9 +49,21 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await expect(page.locator('[data-testid="view-card"][data-view="front"]')).toContainText("Product identified");
   await page.screenshot({ path: "test-results/screens/desktop-upload-front.png", fullPage: true });
 
+  // Gallery regression: the SAME front uploaded again is recognised as the front — never as the back.
   await page.getByTestId("file-input").setInputFiles(PHOTO);
+  await expect(page.getByTestId("view-card")).toHaveCount(2);
+  await expect(page.locator('[data-testid="view-card"][data-view="front"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid="view-card"][data-view="back"]')).toHaveCount(0);
+  await expect(page.locator('[data-surface="back"][data-captured="false"]')).toBeAttached(); // internal state (never shown)
+  await expect(page.getByTestId("verify-now")).toHaveCount(0);
+  await expect(page.getByTestId("next-title")).toHaveText(/^Next: Back of the/);
+  await page.locator('[data-testid="view-card"][data-view="front"]').last().getByTestId("remove-view").click();
+  await expect(page.getByTestId("view-card")).toHaveCount(1);
+
+  await page.getByTestId("file-input").setInputFiles(BACK);
   await expect(page.getByTestId("view-card")).toHaveCount(2); // every view stays visible
   await expect(page.locator('[data-testid="view-card"][data-view="back"]')).toContainText("Barcode read");
+  await expect(page.locator('[data-surface="back"][data-captured="true"]')).toBeAttached(); // internal state (never shown)
   await expect(page.getByText(/Identified: Demo Dairy Yoghurt Drink/)).toBeVisible();
   // Ready state: only a full-width Verify now — no success banner or extra copy.
   await expect(page.getByTestId("verify-now")).toBeVisible();
@@ -84,7 +97,7 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expect(page.getByTestId("next-title")).toHaveText(/^Next: Back of the/);
 
-  await page.getByTestId("file-input").setInputFiles(PHOTO);
+  await page.getByTestId("file-input").setInputFiles(BACK);
   await expect(page.getByTestId("verify-now")).toBeVisible();
 
   await page.getByTestId("verify-now").click();
@@ -149,7 +162,7 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await expect(page.getByTestId("verify-modal")).toHaveCount(0);
 });
 
-test("desktop: unreadable barcode → closer barcode photo requested, never manual entry; continue under the rules", async ({ page }) => {
+test("desktop: unreadable barcode → closer barcode photo requested, never manual entry; after bounded attempts the inspection moves on by itself", async ({ page }) => {
   await page.goto("/scan");
   await expectNoManualBarcodeEntry(page);
   await page.getByTestId("file-input").setInputFiles(PHOTO);
@@ -173,7 +186,9 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await expect(page.getByTestId("view-card")).toHaveCount(3);
   await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
   await expect(page.getByText(/still couldn't read the barcode clearly/)).toBeVisible();
-  await expect(page.getByTestId("continue-without-barcode")).toBeVisible();
+  // No "continue without barcode" choice: the inspection itself decides when the barcode isn't reasonably obtainable.
+  await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0);
+  await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expectNoManualBarcodeEntry(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   const next = await page.getByTestId("next-action").boundingBox();
@@ -182,10 +197,11 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await page.screenshot({ path: "test-results/screens/desktop-upload-barcode-repeated.png", fullPage: true });
 
   // Replacing the unreadable barcode photo with a readable one recalculates evidence…
-  const barcodeCard = page.locator('[data-testid="view-card"][data-view="barcode"]');
+  // (The second blue photo is labelled by what it shows — the back — not by the barcode it was taken for.)
+  const barcodeCard = page.locator('[data-testid="view-card"][data-view="back"]').last();
   chooser = page.waitForEvent("filechooser");
   await barcodeCard.getByTestId("replace-view").click();
-  await (await chooser).setFiles(PHOTO);
+  await (await chooser).setFiles(BACK);
   await expect(page.locator('[data-evidence="barcode"][data-captured="true"]')).toBeVisible();
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await expect(page.getByTestId("view-card")).toHaveCount(3);
@@ -196,11 +212,18 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
   await expectNoManualBarcodeEntry(page);
 
-  // Back to two unreadable attempts; verification continues and the deterministic rules decide.
+  // More unreadable attempts (attempts are durable: replacing/removing photos never resets them). Once the barcode has
+  // had its bounded attempts, the inspection is complete and verification is offered — the rules decide the outcome.
   chooser = page.waitForEvent("filechooser");
   await page.getByTestId("next-action").click();
   await (await chooser).setFiles(blue);
-  await page.getByTestId("continue-without-barcode").click();
+  await expect(page.getByTestId("verify-now")).toHaveCount(0);
+  chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("next-action").click();
+  await (await chooser).setFiles(blue);
+  await expect(page.getByTestId("verify-now")).toBeVisible();
+  await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0);
+  await page.getByTestId("verify-now").click();
   await expect(page.getByTestId("analysis-modal").locator('[data-stage="barcode"]')).toContainText("Barcode not available", { timeout: 30_000 });
   await expect(page.getByTestId("verify-modal")).toBeVisible({ timeout: 30_000 });
   await page.getByTestId("channel-email").click();
@@ -251,7 +274,7 @@ test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ pa
   await expect(page.getByTestId("retry-card")).toContainText("Please check the following before trying again");
   await expect(page.getByTestId("retry-items")).toContainText("Use clear, well-lit photos");
   await expect(page.getByTestId("next-action")).toHaveText(/Retry image/);
-  await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Find better lighting.");
+  await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Move somewhere brighter.");
   await page.screenshot({ path: "test-results/screens/desktop-retry-card.png", fullPage: true });
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   // Retaking replaces the poor photo instead of piling up another one.
@@ -263,8 +286,16 @@ test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ pa
 });
 
 test("desktop: a scan that can't start shows a retry state, and Try again recovers", async ({ page }) => {
+  let creates = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /\/api\/scans$/.test(r.url())) creates++; });
   await page.route("**/api/scans", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.continue()), { times: 1 });
   await page.goto("/scan");
+  await expect(page.getByTestId("upload-capture")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(creates, "opening the page creates no scan; the first photo does").toBe(0);
+  const first = page.waitForEvent("filechooser");
+  await page.getByTestId("upload-button").click();
+  await (await first).setFiles(PHOTO);
   await expect(page.getByTestId("scan-error")).toBeVisible();
   await expect(page.getByRole("heading", { name: "We couldn't start your scan" })).toBeVisible();
   await expect(page.getByTestId("scan-retry")).toContainText("Please check the following before trying again");
@@ -272,4 +303,9 @@ test("desktop: a scan that can't start shows a retry state, and Try again recove
   await page.screenshot({ path: "test-results/screens/desktop-scan-error-retry.png", fullPage: true });
   await page.getByTestId("scan-retry-action").click();
   await expect(page.getByTestId("upload-capture")).toBeVisible();
+  const again = page.waitForEvent("filechooser");
+  await page.getByTestId("upload-button").click();
+  await (await again).setFiles(PHOTO);
+  await expect(page.getByTestId("view-card")).toHaveCount(1);
+  expect(creates).toBe(2);
 });

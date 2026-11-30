@@ -72,3 +72,11 @@ export async function demoStatus(id: string) {
 
 /** Persistent actions (reports, product requests, result/image reads) don't exist for demo scans. */
 export const demoUnavailable = () => demoFail(403, "demo_mode");
+
+/** Demo equivalent of GET /api/scans/[id]/progress (reload restore). */
+export async function demoScanProgress(id: string) {
+  if (!UUID_RE.test(id)) return demoFail(404, "not_found");
+  const state = await readDemo(id);
+  if (!state) return demoFail(404, "not_found");
+  return demoJson(state.done ? { status: "completed", progress: null } : { status: "capturing", progress: demoProgress(state) });
+}

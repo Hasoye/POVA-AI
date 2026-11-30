@@ -69,9 +69,10 @@ describe("Anthropic vision adapter (PRD §46–§47)", () => {
   });
 
   it("frame analysis: valid output is returned, invalid output becomes null", async () => {
-    const good = { issues: [], found: ["product_identity", "packaging"], packagingType: "box_carton", barcode: null, observed: { brand: "B", productName: "P", netContent: "500 ml" } };
+    const good = { issues: [], found: ["product_identity", "packaging"], packagingType: "box_carton", packagingConfidence: "high",
+      surfaces: [{ surface: "front", confidence: "high", visibility: "full" }], barcode: null, observed: { brand: "B", productName: "P", netContent: "500 ml", manufacturer: null } };
     const ok = fakeFetch(() => ({ json: toolUse("submit_frame_analysis", good) }));
-    expect(await createAnthropicProvider({ apiKey: "k", model: "m", fetchFn: ok.fn }).analyzeFrame("AAAA", "show_front")).toEqual(good);
+    expect(await createAnthropicProvider({ apiKey: "k", model: "m", fetchFn: ok.fn }).analyzeFrame("AAAA", "show_front")).toMatchObject(good); // + the inspection defaults (nothing unclear, no suggestion)
     const bad = fakeFetch(() => ({ json: toolUse("submit_frame_analysis", { ...good, found: ["everything"] }) }));
     expect(await createAnthropicProvider({ apiKey: "k", model: "m", fetchFn: bad.fn }).analyzeFrame("AAAA", null)).toBeNull();
   });

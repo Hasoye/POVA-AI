@@ -6,7 +6,8 @@ import { z } from "zod";
  * Importing this file from client code fails the build via "server-only".
  *
  * Providers:
- *  - supabase / anthropic: production implementations. gemini: development/evaluation only (free tier).
+ *  - supabase / anthropic / gemini: production implementations (gemini: the MVP vision provider; development model
+ *    gemini-3.5-flash-lite — set by AI_MODEL_ID, never hard-coded).
  *  - dev / local: development & test stand-ins. Refused when APP_ENV=production.
  */
 const ServerEnv = z
@@ -31,7 +32,22 @@ const ServerEnv = z
      */
     CRON_SECRET: z.string().min(32).optional(),
     /** Test-only override (local mock Gemini server). Refused in production. */
-    GEMINI_API_BASE_URL: z.string().url().optional()
+    GEMINI_API_BASE_URL: z.string().url().optional(),
+    /**
+     * AI request budgets (every outbound generation attempt counts: failures, retries, camera, manual, gallery, final
+     * verification). Defaults are conservative DEVELOPMENT values, not launch limits. See ai-guard.ts.
+     */
+    AI_BUDGET_PER_SCAN: z.coerce.number().int().min(1).max(1000).default(10),
+    AI_BUDGET_PER_MINUTE: z.coerce.number().int().min(1).max(100_000).default(10),
+    AI_BUDGET_PER_DAY: z.coerce.number().int().min(1).max(10_000_000).default(50),
+    /** Further attempts after a transient failure (5xx / network / timeout / malformed answer). Never for 4xx. */
+    AI_MAX_RETRIES: z.coerce.number().int().min(0).max(2).default(1),
+    /** AI-assisted admin registration (reading reference photos): requests per UTC day, within the global budgets. */
+    AI_BUDGET_ADMIN_PER_DAY: z.coerce.number().int().min(0).max(100_000).default(30),
+    /** Longest edge of photos sent to the model (px). Lower = faster/cheaper but small print may suffer; measure first. */
+    AI_IMAGE_MAX_EDGE: z.coerce.number().int().min(768).max(2048).default(1568),
+    /** Test-only: the dev AI stand-in fails every call with this provider status (e.g. 404, 429, 503). Refused in production. */
+    DEV_AI_FAIL: z.string().regex(/^[45]\d\d$/).optional()
   })
   .superRefine((e, ctx) => {
     if (e.APP_ENV === "production") {
@@ -51,9 +67,13 @@ const ServerEnv = z
     if (e.APP_ENV === "production" && e.GEMINI_API_BASE_URL) {
       ctx.addIssue({ code: "custom", path: ["GEMINI_API_BASE_URL"], message: "GEMINI_API_BASE_URL is a test-only override" });
     }
-    // Gemini is configured on a free development tier: never in production, never for real user scans.
-    if (e.APP_ENV === "production" && e.AI_PROVIDER === "gemini") {
-      ctx.addIssue({ code: "custom", path: ["AI_PROVIDER"], message: "AI_PROVIDER=gemini is for development/evaluation only and is not allowed in production" });
+    if (e.APP_ENV === "production" && e.DEV_AI_FAIL) {
+      ctx.addIssue({ code: "custom", path: ["DEV_AI_FAIL"], message: "DEV_AI_FAIL is a test-only switch" });
+    }
+    // A Gemini model CODE (e.g. gemini-3.5-flash-lite), not a display name ("Gemini 3.5 Flash Lite"). Caught here
+    // instead of as a 404 on every photo. A leading "models/" is accepted (the API's own naming).
+    if (e.AI_PROVIDER === "gemini" && e.AI_MODEL_ID && !/^(models\/)?[a-z0-9][a-z0-9.-]{0,79}$/.test(e.AI_MODEL_ID.trim())) {
+      ctx.addIssue({ code: "custom", path: ["AI_MODEL_ID"], message: "AI_MODEL_ID must be a Gemini model code such as gemini-3.5-flash-lite" });
     }
     if (e.AI_PROVIDER === "anthropic" || e.AI_PROVIDER === "gemini") {
       for (const k of ["AI_PROVIDER_API_KEY", "AI_MODEL_ID"] as const) {

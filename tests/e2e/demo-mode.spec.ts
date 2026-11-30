@@ -97,10 +97,13 @@ test("demo mobile: camera capture walks the guided steps to the demo result", as
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/scan");
   await expect(page.getByTestId("camera-capture")).toBeVisible();
-  await expect(page.getByTestId("tap-to-scan")).toBeEnabled({ timeout: 15_000 });
+  await expect(page.getByTestId("scanner-start")).toBeEnabled({ timeout: 15_000 });
   await expect(page.getByTestId("demo-notice")).toHaveText("Demo scan — images are not uploaded or saved.");
-  for (const item of ["product_identity", "manufacturer", "barcode"]) {
-    await page.getByTestId("tap-to-scan").click();
+  await page.getByTestId("scanner-start").click(); // one tap: the first view is captured by itself
+  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]').first()).toBeAttached({ timeout: 10_000 });
+  // The fake camera never turns the pack, so the remaining views use the manual shutter fallback.
+  for (const item of ["manufacturer", "barcode"]) {
+    await page.getByTestId("manual-capture").click();
     await expect(page.locator(`[data-evidence="${item}"][data-captured="true"]`).first()).toBeAttached();
   }
   await expect(page.getByTestId("demo-notice")).toBeVisible();

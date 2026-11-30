@@ -7,7 +7,8 @@ import { MAX_REQUEST_IMAGES, RequestInput, requestVerification } from "@/lib/ser
 
 /**
  * PRD §39: request product verification when trusted references are unavailable ("Product not found").
- * multipart/form-data: productName, manufacturerName?, notifyEmail?, images[] (optional extra photos, max 3).
+ * multipart/form-data: productName, manufacturerName?, notifyEmail?, scanImageId? (a photo from this scan, kept from the
+ * prefill), images[] (optional extra photos; scan photo + extras ≤ 3).
  * application/json is still accepted (no images).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -22,13 +23,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   let fields: Record<string, string | undefined>;
   let images: Uint8Array[] = [];
+  let scanImageId: string | null = null;
   if ((req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
     const form = await req.formData().catch(() => null);
     if (!form) return fail(400, "invalid_input");
     const str = (k: string) => (typeof form.get(k) === "string" && String(form.get(k)).trim() ? String(form.get(k)) : undefined);
     fields = { productName: str("productName"), manufacturerName: str("manufacturerName"), notifyEmail: str("notifyEmail") };
     const files = form.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
-    if (files.length > MAX_REQUEST_IMAGES) return fail(400, "invalid_input");
+    // The scan photo the person kept attached (prefilled): referenced by id, copied server-side — never re-uploaded.
+    const kept = str("scanImageId");
+    if (kept !== undefined && !UUID_RE.test(kept)) return fail(400, "invalid_input");
+    scanImageId = kept ?? null;
+    if (files.length + (scanImageId ? 1 : 0) > MAX_REQUEST_IMAGES) return fail(400, "invalid_input");
     if (files.some((f) => f.size > MAX_UPLOAD_BYTES)) return fail(413, "too_large");
     images = await Promise.all(files.map(async (f) => new Uint8Array(await f.arrayBuffer())));
   } else {
@@ -36,7 +42,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   const body = RequestInput.safeParse(fields);
   if (!body.success) return fail(400, body.error.issues.some((i) => i.path[0] === "notifyEmail") ? "invalid_email" : "invalid_input");
-  const r = await requestVerification(userId, id, body.data, images);
+  const r = await requestVerification(userId, id, body.data, images, scanImageId);
   if (r.ok) return json({ ok: true }, 201);
   return fail({ not_found: 404, already_requested: 409, invalid_image: 400, invalid_input: 400 }[r.reason], r.reason);
 }

@@ -15,6 +15,7 @@
 
 /* Compact, read-only AI checks */
 .checks { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.checks[hidden], .checks [hidden] { display: none !important; } /* internal inspection state: never displayed */
 .checksList { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .checksList li { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; letter-spacing: -0.26px; }
 .checkDone { color: var(--purple); }

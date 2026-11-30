@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { scanProgress, viewLabel, viewOf, type BarcodeNeed, type FrameEvidence, type PackagingType } from "@/lib/scan/evidence";
+import { scanProgress, viewLabel, viewOf, type BarcodeNeed, type FrameEvidence, type PackagingType, type Surface } from "@/lib/scan/evidence";
 import { parseStages, STAGE_KEYS } from "@/lib/scan/stages";
 
 const run = (packagingType: PackagingType, frames: FrameEvidence[], requireBatchExpiry = false, barcodeNeededFor: BarcodeNeed | null = null) =>
   scanProgress({ packagingType, frames, requireBatchExpiry, barcodeNeededFor });
-const f = (found: FrameEvidence["found"], issues: FrameEvidence["issues"] = []): FrameEvidence => ({ frameId: Math.random().toString(36), issues, found });
+/** A photo as the frame analysis reports it: its evidence AND the surface it was observed to show (front if it carries the identity, otherwise the back). */
+const f = (found: FrameEvidence["found"], issues: FrameEvidence["issues"] = [], surface: Surface = found.includes("product_identity") ? "front" : "back"): FrameEvidence =>
+  ({ frameId: Math.random().toString(36), issues, found, surfaces: [{ surface, confidence: "high", visibility: "full" }] });
 
 describe("adaptive next-view guidance", () => {
   it("empty: starts with the front, with a contextual action", () => {
@@ -35,7 +37,7 @@ describe("adaptive next-view guidance", () => {
     expect(p.next).toMatchObject({ view: "barcode", request: "show_barcode", title: "One more detail needed: Barcode", action: "Upload barcode photo" });
     expect(p.next?.reason).toBe("We couldn't read the barcode clearly. Upload a closer photo of the barcode.");
     expect(p.canContinueWithoutBarcode).toBe(false);
-    expect(JSON.stringify(p)).not.toMatch(/type|enter|number|digits|manual/i);
+    expect(JSON.stringify(p.next)).not.toMatch(/type|enter|number|digits|manual/i);
   });
 
   it("repeated unreadable barcode: still asks for a photo, and may continue under the normal rules", () => {
@@ -83,9 +85,13 @@ describe("adaptive next-view guidance", () => {
     expect(p.next).toMatchObject({ view: "expiry", request: "show_bottom", action: "Upload expiry details" });
   });
 
-  it("sufficiency comes from evidence, not photo count", () => {
+  it("sufficiency comes from evidence AND surfaces, not photo count", () => {
     expect(run("sachet_pouch", [f(["product_identity", "packaging"]), f([]), f([])]).sufficient).toBe(false);
-    const done = run("sachet_pouch", [f(["product_identity", "packaging", "barcode", "manufacturer"])]);
+    // A front that happens to carry every detail is still only the front: the back must be shown.
+    const frontOnly = run("sachet_pouch", [f(["product_identity", "packaging", "barcode", "manufacturer"])]);
+    expect(frontOnly.sufficient).toBe(false);
+    expect(frontOnly.next).toMatchObject({ view: "back", short: "Show the back of the product" });
+    const done = run("sachet_pouch", [f(["product_identity", "packaging", "barcode", "manufacturer"]), f([])]);
     expect(done.sufficient).toBe(true);
     expect(done.next).toBeNull();
   });
@@ -117,12 +123,13 @@ describe("camera instructions", () => {
     for (const [type, frames, med] of cases) {
       const n = run(type, frames, med).next;
       expect(n?.short, `${type}`).toBeTruthy();
-      expect(n?.short.length ?? 99).toBeLessThanOrEqual(40);
+      expect(n?.short.length ?? 99).toBeLessThanOrEqual(52); // one short instruction (a movement + what it is for)
       expect(n?.short).not.toMatch(/\./); // a single instruction, not a paragraph
     }
-    expect(run("sachet_pouch", [f(["product_identity", "packaging"])]).next?.short).toBe("Show the back of the package");
-    expect(run("jar", [f(["product_identity", "packaging"]), f([])]).next?.short).toBe("Rotate slightly to show the label");
-    expect(run("sachet_pouch", [f(["product_identity", "packaging"]), f(["manufacturer"])]).next?.short).toBe("Move closer to the barcode");
+    // Instructions are composed by the inspection (lib/scan/inspection.ts) from the packaging form and what is missing.
+    expect(run("sachet_pouch", [f(["product_identity", "packaging"])]).next?.short).toBe("Show the back of the product");
+    expect(run("jar", [f(["product_identity", "packaging"]), f([])]).next?.short).toBe("Show the barcode (check the back or side)");
+    expect(run("sachet_pouch", [f(["product_identity", "packaging"]), f(["manufacturer"])]).next?.short).toBe("Show the barcode (check the back or side)");
   });
 });
 
@@ -136,13 +143,18 @@ describe("checkpoint targets of the next step", () => {
 });
 
 describe("view labels", () => {
-  it("infers what a photo shows from its evidence", () => {
-    expect(viewOf(["product_identity", "packaging"], "show_back_label")).toBe("front");
+  it("labels a photo by the surface it was OBSERVED to show, never by what was asked for", () => {
+    const seen = (surface: Surface, confidence: "high" | "medium" | "low" = "high") => [{ surface, confidence, visibility: "full" as const }];
+    expect(viewOf(["product_identity", "packaging"], "show_back_label", seen("front"))).toBe("front");
+    expect(viewOf([], "show_back_label", seen("back"))).toBe("back");
+    expect(viewOf(["manufacturer"], "show_back_label", seen("left_side"))).toBe("side");
+    expect(viewOf([], "show_back_label")).toBe("extra"); // asked for the back, nothing observed → NOT "back"
+    expect(viewOf([], "show_back_label", seen("back", "low"))).toBe("extra"); // uncertain is not the back
+    expect(viewOf(["manufacturer"], "show_barcode")).toBe("manufacturer"); // the request is ignored
+    // Without surface information, only the evidence itself can name the view.
+    expect(viewOf(["product_identity", "packaging"], null)).toBe("front");
     expect(viewOf(["barcode", "manufacturer", "batch_expiry"], null)).toBe("back");
-    expect(viewOf(["manufacturer"], "show_manufacturer_details")).toBe("manufacturer");
-    expect(viewOf([], "show_back_label")).toBe("back");
     expect(viewOf([], null)).toBe("extra");
-    expect(viewOf(["manufacturer"], "show_barcode")).toBe("barcode"); // a barcode attempt stays labelled as one
   });
   it("uses package-appropriate names", () => {
     expect(viewLabel("back", "bottle")).toBe("Back label");

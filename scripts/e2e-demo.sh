@@ -10,7 +10,7 @@ RUN="$(mktemp -d /tmp/pova-demo-run.XXXXXX)"
 tar --exclude='./.env*' --exclude=./node_modules --exclude=./.git --exclude=./.data --exclude=./test-results -cf - . | tar -xf - -C "$RUN"
 ln -s "$PWD/node_modules" "$RUN/node_modules"
 if ls -A "$RUN" | grep -q '^\.env'; then echo "refusing: .env file present in demo run dir" >&2; exit 1; fi
-ffmpeg -loglevel error -y -loop 1 -i tests/e2e/fixtures/product.jpg -t 30 -r 10 -vf "scale=640:852,format=yuv420p" /tmp/fake-camera.y4m
+node scripts/fake-camera.ts >/dev/null # fake camera recordings (OS temp folder; tv colour range)
 start() { (cd "$RUN" && env -i PATH="$PATH" HOME="$HOME" "$@" setsid npx next start -p 3200 > /tmp/pova-e2e-demo-server.log 2>&1 &); for i in $(seq 1 40); do curl -sf http://localhost:3200/ >/dev/null && return 0; sleep 0.5; done; return 1; }
 stop() { fuser -k 3200/tcp >/dev/null 2>&1 || true; sleep 0.5; }
 trap 'stop; rm -rf "$RUN"' EXIT

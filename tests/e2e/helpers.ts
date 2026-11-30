@@ -1,4 +1,17 @@
+import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+
+const FIXTURES = path.join(import.meta.dirname, "fixtures");
+/**
+ * The real back of each front fixture. A second photo of the FRONT is never the back (the scanner now recognises
+ * surfaces from the photo itself), so flows that need a complete scan must show the actual back.
+ */
+export function backOf(front: string): string {
+  const name = path.basename(front);
+  if (name === "product.jpg") return path.join(FIXTURES, "real", "genuine-back.jpg");
+  if (name === "unknown-product.jpg") return path.join(FIXTURES, "unknown-product-back.jpg");
+  throw new Error(`no back fixture for ${name}`);
+}
 
 export const uniq = () => Math.random().toString(36).slice(2, 8);
 
@@ -22,10 +35,10 @@ export async function noHorizontalOverflow(page: Page) {
   expect(overflow, "page must not scroll horizontally").toBeLessThanOrEqual(1);
 }
 
-/** Desktop upload scan with the given photo; verifies with email if a verify modal appears. Returns the result URL. */
-export async function desktopScan(page: Page, photo: string, verify?: { email: string; username: string }) {
+/** Desktop upload scan with the given front (and its real back); verifies with email if asked. Returns the result URL. */
+export async function desktopScan(page: Page, photo: string, verify?: { email: string; username: string }, back = backOf(photo)) {
   await page.goto("/scan");
-  await uploadFrontAndBack(page, photo);
+  await uploadFrontAndBack(page, photo, back);
   await page.getByTestId("verify-now").click();
   if (verify) {
     await expect(page.getByTestId("verify-modal")).toBeVisible({ timeout: 30_000 });
@@ -39,11 +52,12 @@ export async function desktopScan(page: Page, photo: string, verify?: { email: s
   return page.url();
 }
 
-/** Uploads a photo for the front, waits for the guidance to ask for the back, then uploads the back. */
-export async function uploadFrontAndBack(page: Page, photo: string) {
+/** Uploads the front, waits for the front to be confirmed, then uploads the actual back. */
+export async function uploadFrontAndBack(page: Page, photo: string, back = backOf(photo)) {
   await page.getByTestId("file-input").setInputFiles(photo);
-  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeVisible();
-  await page.getByTestId("file-input").setInputFiles(photo);
+  await expect(page.locator('[data-surface="front"][data-captured="true"]')).toBeAttached(); // internal state (never shown)
+  await page.getByTestId("file-input").setInputFiles(back);
+  await expect(page.locator('[data-surface="back"][data-captured="true"]')).toBeAttached(); // internal state (never shown)
   await expect(page.getByTestId("verify-now")).toBeVisible();
 }
 

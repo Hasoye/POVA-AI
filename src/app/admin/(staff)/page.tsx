@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { actorLabel, describeActivity, greeting, overviewRange, RANGE_OPTIONS, referenceCompleteness, relativeDay, status, VERDICT_LABEL, type OverviewRange } from "@/lib/admin/presentation";
 import { EmptyState, MetricCard, PageHeader, Section } from "../components";
+import { AiServicePanel } from "../AiServicePanel";
 import { Flash } from "../Flash";
 import { activity, openRequestGroups, type ActivityData } from "../queries";
 import styles from "../admin.module.css";
@@ -102,6 +103,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
       </Section>
 
       {d.recent && <RecentActivity data={d.recent} />}
+      {staff.isAdmin && <AiServicePanel />}
     </>
   );
 }

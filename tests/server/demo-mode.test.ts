@@ -65,7 +65,7 @@ describe("demo API with every real backend variable absent", () => {
     const session = await (await import("@/app/api/auth/session/route")).GET();
     expect(await session.json()).toEqual({ authenticated: false, demo: true });
 
-    const created = await (await import("@/app/api/scans/route")).POST();
+    const created = await (await import("@/app/api/scans/route")).POST(new Request(`${ORIGIN}/api/scans`, { method: "POST" }));
     expect(created.status).toBe(201);
     const { scanId, authenticated, demo } = (await created.json()) as { scanId: string; authenticated: boolean; demo: boolean };
     expect(scanId).toMatch(UUID);
@@ -108,7 +108,7 @@ describe("demo API with every real backend variable absent", () => {
 
   it("uploads are validated (type, size, ownership) and the bytes are not stored anywhere", async () => {
     const { POST: create } = await import("@/app/api/scans/route");
-    const { scanId } = (await (await create()).json()) as { scanId: string };
+    const { scanId } = (await (await create(new Request(`${ORIGIN}/api/scans`, { method: "POST" }))).json()) as { scanId: string };
     const images = await import("@/app/api/scans/[id]/images/route");
     const text = new TextEncoder().encode("not an image");
     expect((await images.POST(upload(scanId, text), ctx(scanId))).status).toBe(400);
@@ -118,14 +118,14 @@ describe("demo API with every real backend variable absent", () => {
     expect((await images.POST(upload(scanId), ctx("not-a-uuid"))).status).toBe(404);
     reqHeaders = { origin: "https://evil.example", host: "pova-demo.vercel.app" };
     expect((await images.POST(upload(scanId), ctx(scanId))).status).toBe(403); // same-origin still enforced
-    expect((await create()).status).toBe(403);
+    expect((await create(new Request(`${ORIGIN}/api/scans`, { method: "POST" }))).status).toBe(403);
     expect(touched).toEqual([]); // storage tripwire never fired
     const src = readFileSync("src/lib/server/demo-routes.ts", "utf8");
     expect(src).not.toMatch(/writeFile|fs\.|storage\(|put\(/);
   });
 
   it("remove and retake recalculate guidance backward and forward", async () => {
-    const { scanId } = (await (await (await import("@/app/api/scans/route")).POST()).json()) as { scanId: string };
+    const { scanId } = (await (await (await import("@/app/api/scans/route")).POST(new Request(`${ORIGIN}/api/scans`, { method: "POST" }))).json()) as { scanId: string };
     const images = await import("@/app/api/scans/[id]/images/route");
     const del = (await import("@/app/api/scans/[id]/images/[imageId]/route")).DELETE;
     type P = { sufficient: boolean; next: { request: string } | null; images: { id: string; found: string[] }[]; imageCount: number };

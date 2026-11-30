@@ -1,0 +1,52 @@
+import type { ConsistencyReport } from "@/lib/references/consistency";
+import { checkReferenceConsistency } from "./actions";
+import styles from "./admin.module.css";
+
+const STATE_LABEL = { consistent: "Matches", conflict: "Doesn't match", uncertain: "Check", unreadable: "Unreadable", missing: "Not visible" } as const;
+
+/**
+ * "Do these photos show THIS product?" — the AI reading of the reference photos compared with the product details.
+ * Shows each detail with its evidence, and how to fix a mismatch (correct the details, or replace the photos).
+ * The check never approves anything: verification stays a deliberate admin action, refused while a conflict remains.
+ */
+export function ConsistencyPanel({ referenceId, back, editHref, report, stale, checked, isAdmin }: {
+  referenceId: string; back: string; editHref: string; report: ConsistencyReport | null; stale: boolean; checked: boolean; isAdmin: boolean;
+}) {
+  return (
+    <div className={styles.check} data-testid="consistency" data-state={!checked ? "unchecked" : stale ? "stale" : report?.summary ?? "unchecked"}>
+      <div className={styles.inline}>
+        <strong>Photo check</strong>
+        <span className={styles.hint}>
+          {!checked ? "Not checked yet — compare the photos with the product details before verifying."
+            : stale ? "The photos changed since they were checked."
+            : report?.blocked ? "Some details in the photos don't match this product."
+            : report?.summary === "nothing_readable" ? "No details could be read from these photos — compare them yourself."
+            : report?.summary === "needs_attention" ? "Look at the highlighted details." : "The photos match the product details."}
+        </span>
+      </div>
+      {checked && !stale && report && (
+        <ul className={styles.checkList} data-testid="consistency-items">
+          {report.items.map((i) => (
+            <li key={i.key} data-key={i.key} data-state={i.state}>
+              <span className={styles.aiLabel}>{i.label}</span>
+              <span className={styles[`state_${i.state}`]}>{STATE_LABEL[i.state]}</span>
+              {i.state !== "consistent" && <span className={styles.muted}>{i.note}{i.view ? ` (${i.view.replace(/_/g, " ")} photo)` : ""}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {checked && !stale && report?.blocked && (
+        <p className={styles.warnText} data-testid="consistency-fix">
+          Can&rsquo;t verify while this differs. <a href={editHref} className={styles.textLink}>Correct the product details</a> if they are wrong,
+          or replace the photos (Edit product → the photo slots) if they show another product or variant.
+        </p>
+      )}
+      {isAdmin && (!checked || stale) && (
+        <form action={checkReferenceConsistency}>
+          <input type="hidden" name="id" value={referenceId} /><input type="hidden" name="back" value={back} />
+          <button className={styles.btnGhost} data-testid="consistency-run">{stale ? "Check the new photos" : "Check photos against product details"}</button>
+        </form>
+      )}
+    </div>
+  );
+}

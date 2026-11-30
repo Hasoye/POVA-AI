@@ -3,9 +3,14 @@ import { reviewReference } from "./actions";
 import styles from "./admin.module.css";
 
 /** Reference review actions (PRD §43 workflow: Pending → Reviewed → Verified / Rejected / Archived). */
-export function ReviewControls({ id, back, status, missingRequired = [], sourceTrusted = true }: { id: string; back: string; status: string; missingRequired?: string[]; sourceTrusted?: boolean }) {
+export function ReviewControls({ id, back, status, missingRequired = [], sourceTrusted = true, consistency = "ok" }: {
+  id: string; back: string; status: string; missingRequired?: string[]; sourceTrusted?: boolean;
+  /** Photo check: ok · blocked (material conflict) · needs_check (none or stale) · manual (needs a check, AI unavailable). */
+  consistency?: "ok" | "blocked" | "needs_check" | "manual";
+}) {
   if (status === "archived" || status === "rejected" || status === "verified") return null; // nothing to do on a trusted one
   const incomplete = status !== "verified" && missingRequired.length > 0;
+  const gated = consistency === "blocked" || consistency === "needs_check";
   return (
     <div className={styles.formStack}>
       {incomplete && (
@@ -13,10 +18,20 @@ export function ReviewControls({ id, back, status, missingRequired = [], sourceT
           Can&rsquo;t verify yet — missing required photos: {missingRequired.join(", ")}. Use <strong>Continue reference</strong> to add them.
         </p>
       )}
-      {status !== "verified" && !incomplete && (
+      {!incomplete && consistency === "blocked" && (
+        <p className={styles.warnText} role="note" data-testid="verify-blocked-consistency">Can&rsquo;t verify: the photos don&rsquo;t match the product details (see Photo check).</p>
+      )}
+      {!incomplete && consistency === "needs_check" && (
+        <p className={styles.hint} role="note" data-testid="verify-needs-check">Run the photo check before verifying.</p>
+      )}
+      {status !== "verified" && !incomplete && !gated && (
         <form action={reviewReference} className={styles.inline}>
           <input type="hidden" name="id" value={id} /><input type="hidden" name="back" value={back} /><input type="hidden" name="to" value="verified" />
           <input name="method" className={styles.input} placeholder="How you checked it is genuine" aria-label="How you checked it is genuine" required data-testid="ref-method" />
+          {consistency === "manual" && (
+            // The AI reading isn't available: staff may record their own field-by-field comparison (audited).
+            <label className={styles.hint}><input type="checkbox" name="manualCheck" value="confirmed" required data-testid="ref-manual-check" /> I compared the brand, name, size, variant, manufacturer and barcode in every photo with the product details</label>
+          )}
           {!sourceTrusted && (
             // No trusted source recorded yet: state it to verify (the database still checks its trust tier).
             <>

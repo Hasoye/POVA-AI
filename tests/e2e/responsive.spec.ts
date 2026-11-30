@@ -37,7 +37,7 @@ for (const s of SIZES) {
       await expect(page.getByTestId("back-to-camera")).toBeVisible();
       await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "product.jpg"));
       await expect(page.getByTestId("view-card")).toHaveCount(1);
-      await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "product.jpg"));
+      await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "real", "genuine-back.jpg"));
       await expect(page.getByTestId("view-card")).toHaveCount(2);
       await noHorizontalOverflow(page);
       await page.screenshot({ path: `test-results/screens/${s.name}-upload-ready.png`, fullPage: true });

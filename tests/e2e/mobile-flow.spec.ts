@@ -9,6 +9,16 @@ import { devOtp, enterOtp, expectNoManualBarcodeEntry, noHorizontalOverflow, sol
  * gallery: magenta front = same product in a pouch · red front = unlisted jar · blue back = unreadable barcode.
  */
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
+const BACK = path.join(import.meta.dirname, "fixtures", "real", "genuine-back.jpg");
+/** Adds the actual back from the gallery and returns to the camera (the static test camera only shows the front). */
+async function addBackFromGallery(page: Page) {
+  await page.getByTestId("open-gallery").click();
+  await expect(page.getByTestId("upload-capture")).toBeVisible();
+  await page.getByTestId("file-input").setInputFiles(BACK);
+  await expect(page.locator('[data-surface="back"][data-captured="true"]')).toBeAttached(); // internal state (never shown)
+  await page.getByTestId("back-to-camera").click();
+  await cameraReady(page);
+}
 
 async function cameraReady(page: Page) {
   await expect(page.getByTestId("camera-capture")).toBeVisible();
@@ -18,11 +28,38 @@ async function cameraReady(page: Page) {
   });
 }
 const guidance = (page: Page) => page.getByTestId("camera-guidance");
+/** The one centre control: Start scan before scanning, then the subtle manual shutter (or "Product scanned"). */
+const centre = (page: Page) => page.locator('[data-testid="scanner-start"], [data-testid="manual-capture"], [data-testid="scan-complete"]');
+/** The one tap that starts hands-free scanning. */
+async function startScan(page: Page) {
+  await cameraReady(page);
+  await page.getByTestId("scanner-start").click();
+  await expect(page.getByTestId("scanner-start")).toHaveCount(0); // the Start button goes away once scanning runs
+}
+/** Image uploads: how many, and the most that were ever in flight at once. */
+function trackUploads(page: Page) {
+  const t = { count: 0, inFlight: 0, maxInFlight: 0, hints: [] as string[] };
+  const isUpload = (m: string, u: string) => m === "POST" && /\/api\/scans\/[^/]+\/images$/.test(u);
+  page.on("request", (r) => {
+    if (!isUpload(r.method(), r.url())) return;
+    t.count++; t.inFlight++; t.maxInFlight = Math.max(t.maxInFlight, t.inFlight);
+  });
+  // What the camera asked for with each photo, as stored by the server (progress.images[].request).
+  page.on("response", async (r) => {
+    if (!isUpload(r.request().method(), r.url()) || !r.ok()) return;
+    const p = (await r.json().catch(() => null)) as { lastImage?: { id: string }; images?: { id: string; request: string | null }[] } | null;
+    t.hints.push(p?.images?.find((i) => i.id === p.lastImage?.id)?.request ?? "");
+  });
+  const done = (r: { method(): string; url(): string }) => { if (isUpload(r.method(), r.url())) t.inFlight--; };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return t;
+}
+const trackId = (page: Page) => page.evaluate(() => ((document.querySelector("video") as HTMLVideoElement | null)?.srcObject as MediaStream | null)?.getVideoTracks()[0]?.id ?? null);
 /** The shared desktop evidence checkpoints (AiChecks), shown in the camera's bottom region. */
 const checks = (page: Page) => page.getByTestId("camera-capture").getByTestId("ai-checks");
 const check = (page: Page, item: string) => checks(page).locator(`[data-evidence="${item}"]`);
 const captured = (page: Page) => checks(page).locator('[data-captured="true"]');
-const currentCheck = (page: Page) => checks(page).locator('[data-current="true"]');
 
 async function noOldViewChips(page: Page) {
   await expect(page.getByTestId("view-chip")).toHaveCount(0);
@@ -39,22 +76,22 @@ async function noPageScroll(page: Page) {
 }
 
 /**
- * The one primary instruction is a compact glass pill INSIDE the camera, directly above Tap to scan, using the
- * same glass as the gallery control, and shown nowhere else.
+ * The one primary instruction is a compact glass pill INSIDE the camera, directly above the centre control (Start
+ * scan, then the manual shutter), using the same glass as the gallery control, and shown nowhere else.
  */
 async function instructionAboveTap(page: Page) {
   await expect(page.getByTestId("camera-view").getByTestId("camera-guidance")).toHaveCount(1);
-  const tap = await page.getByTestId("tap-to-scan").boundingBox();
+  const tap = await centre(page).boundingBox();
   const g = await guidance(page).boundingBox();
   const cam = await page.getByTestId("camera-view").boundingBox();
   expect(tap && g && cam, "boxes").toBeTruthy();
   if (!tap || !g || !cam) return;
-  expect(g.y + g.height <= tap.y && tap.y - (g.y + g.height) <= 16, "pill sits directly above Tap to scan").toBe(true);
-  expect(Math.abs(g.x + g.width / 2 - (tap.x + tap.width / 2)) <= 2, "centred over Tap to scan").toBe(true);
+  expect(g.y + g.height <= tap.y && tap.y - (g.y + g.height) <= 16, "pill sits directly above the centre control").toBe(true);
+  expect(Math.abs(g.x + g.width / 2 - (tap.x + tap.width / 2)) <= 2, "centred over the centre control").toBe(true);
   expect(g.y >= cam.y && g.y + g.height <= cam.y + cam.height, "inside the camera").toBe(true);
   expect(g.width <= Math.min(300, cam.width - 32) + 1, "compact, not full width").toBe(true);
   const text = (await guidance(page).innerText()).trim();
-  await expect(page.getByText(text, { exact: true })).toHaveCount(1); // no duplicate anywhere (e.g. below the camera)
+  await expect(page.getByText(text, { exact: true }).and(page.locator(":not(.sr-only)"))).toHaveCount(1); // no visible duplicate
   const [pill, gallery] = await Promise.all([
     guidance(page).evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, blur: getComputedStyle(e).backdropFilter })),
     page.getByTestId("open-gallery").evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, blur: getComputedStyle(e).backdropFilter }))
@@ -71,8 +108,9 @@ function countAnalyze(page: Page) {
   return calls;
 }
 
-test("mobile: guided camera session → shared checkpoints → automatic verification (once) → result", async ({ page }) => {
+test("mobile: one tap starts hands-free scanning → auto-captured front → manual fallback → automatic verification (once) → result", async ({ page }) => {
   const analyze = countAnalyze(page);
+  const uploads = trackUploads(page);
   await page.goto("/");
   await noHorizontalOverflow(page);
   await page.getByTestId("start-scan").click();
@@ -85,61 +123,84 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
   // The test camera has no torch: the flashlight control is clearly unavailable, never a do-nothing button.
   await expect(page.getByTestId("flash")).toHaveAttribute("aria-label", "Flashlight not available");
   await expect(page.getByTestId("flash")).toBeDisabled();
+  // Before the one tap: the live preview, one instruction and Start scan. Nothing is captured yet.
   await expect(guidance(page)).toHaveText("Show the front of the product");
+  await expect(page.getByTestId("scanner-start")).toHaveText("Start scan");
+  await expect(page.getByTestId("tap-to-scan")).toHaveCount(0); // no per-photo "Tap to scan"
   await instructionAboveTap(page);
+  await page.waitForTimeout(1500);
+  expect(uploads.count, "nothing captured before Start scan").toBe(0);
   await expect(page.getByTestId("verify-now")).toHaveCount(0); // no Verify now on the mobile scanner, ever
-  // Same checkpoint model and look as desktop: light check/ring + text, no pill containers.
+  // Inspection progress is internal: no Front/Back checkmarks and no evidence checklist on the scanner. (The server's
+  // progress is mirrored in a hidden list that these tests read; it is never displayed.)
+  await expect(checks(page)).toBeHidden();
+  await expect(page.locator("[data-surface], [data-evidence]").filter({ visible: true })).toHaveCount(0);
   await expect(checks(page).locator("[data-evidence]")).toHaveCount(4);
   await expect(captured(page)).toHaveCount(0);
   await expect(check(page, "product_identity")).toHaveAttribute("data-current", "true");
-  const look = await check(page, "barcode").evaluate((li) => {
-    const cs = getComputedStyle(li);
-    return { border: cs.borderTopWidth, bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, size: cs.fontSize, color: cs.color, ring: !!li.querySelector("span[aria-hidden]") };
-  });
-  expect(look).toEqual({ border: "0px", bg: "rgba(0, 0, 0, 0)", radius: "0px", size: "13px", color: "rgb(140, 140, 140)", ring: true }); // desktop: 13px, --muted-2
   await noOldViewChips(page);
   await expectNoManualBarcodeEntry(page);
   await noPageScroll(page);
   await page.screenshot({ path: "test-results/screens/mobile-camera.png" });
+  const track = await trackId(page);
 
-  // Capture 1 → evidence confirmation (no modal), guidance moves on; checkpoints complete from server progress.
-  await page.getByTestId("tap-to-scan").click();
-  await expect(guidance(page)).toHaveText("Product identified");
+  // ONE tap. The steady product is captured by itself; the success shows briefly, then the next instruction.
+  await startScan(page);
+  await expect(guidance(page)).toHaveText("Photo captured");
+  await expect(guidance(page)).toHaveAttribute("data-tone", "ok"); // ✓ + text, not colour alone
+  await expect(guidance(page).locator("svg")).toHaveCount(1);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
-  await expect(check(page, "product_identity").locator("svg")).toHaveCount(1); // completed = check icon
   await expect(check(page, "packaging")).toHaveAttribute("data-captured", "true");
   await expect(check(page, "barcode")).toHaveAttribute("data-current", "true");
-  await expect(guidance(page)).toHaveText("Now show the back of the box", { timeout: 4000 });
+  await expect(guidance(page)).toHaveText("Show the back of the product", { timeout: 4000 });
   await instructionAboveTap(page);
-  await page.waitForTimeout(1500);
+  await expect(page.getByTestId("manual-capture")).toBeVisible(); // subtle manual fallback
+  await expect(page.locator("[data-surface], [data-evidence]").filter({ visible: true })).toHaveCount(0); // still no checkmarks
+  // Still holding the same side: no duplicate capture; the one contextual instruction stays.
+  await page.waitForTimeout(3000);
+  await expect(guidance(page)).toHaveText("Show the back of the product");
+  expect(uploads.count, "the same view is not captured twice").toBe(1);
   expect(analyze, "no verification while evidence is insufficient").toHaveLength(0);
   await expect(page.getByTestId("analysis-modal")).toHaveCount(0);
+  expect(await trackId(page), "camera stays open between captures").toBe(track);
   await page.screenshot({ path: "test-results/screens/mobile-camera-next.png" });
 
-  // Retake the front from "Your photos": replaced in place, checkpoints recalculated.
+  // Retake the front from "Your photos": captured again automatically (retake ignores "same view"), replaced in place.
   await page.getByTestId("manage-photos").click();
   await page.locator('[data-testid="photo-item"][data-view="front"]').getByTestId("retake-view").click();
-  await expect(guidance(page)).toHaveText("Retake: Front");
-  await page.getByTestId("tap-to-scan").click();
-  await expect(guidance(page)).toHaveText("Product identified"); // the retake is confirmed by what it shows
+  await expect(guidance(page)).toHaveText("Photo captured", { timeout: 6000 }); // the retake is confirmed by what it shows
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
   await page.getByTestId("manage-photos").click();
   await expect(page.getByTestId("photo-item")).toHaveCount(1);
-  // Remove it → the checkpoints it carried reverse and the front is asked for again.
+  // Remove it → the checkpoints it carried reverse; the front may be captured again, by itself.
   await page.getByTestId("remove-view").click();
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "false");
-  await expect(guidance(page)).toHaveText("Show the front of the product");
+  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true", { timeout: 6000 });
+  await expect(guidance(page)).toHaveText(/^Show the back of the product$/, { timeout: 4000 });
 
-  // Front, then back → all required evidence → shared eligibility "complete" → verification starts by itself, once.
-  await page.getByTestId("tap-to-scan").click();
-  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
-  await expect(guidance(page)).toHaveText("Now show the back of the box", { timeout: 4000 });
-  await page.getByTestId("tap-to-scan").click();
-  await expect(guidance(page)).toHaveText("All required details captured"); // in the pill, before auto-verification
+  // Manual shutter while the camera still shows the FRONT (real-device regression): the photo is recognised as the
+  // front again — the back is NOT marked, nothing is verified, and the person is told what to do.
+  await page.getByTestId("manual-capture").click();
+  // Never just "already captured": the next physical movement — and since that repeated front was an attempt at
+  // the back, the instruction adapts instead of repeating itself.
+  await expect(guidance(page)).toHaveText(/^Show the back of the product$/, { timeout: 6000 });
+  await expect(page.locator('[data-surface="back"][data-captured="false"]').first()).toBeAttached();
+  await page.waitForTimeout(2500);
+  expect(analyze, "no verification without the back").toHaveLength(0);
+  await expect(page.getByTestId("analysis-modal")).toHaveCount(0);
+  await page.getByTestId("manage-photos").click();
+  await expect(page.getByTestId("photo-item")).toHaveCount(2); // the repeated front is kept once, not piled up
+  await page.getByTestId("close-photos").click();
+
+  // The actual back (from the gallery — the static test camera can't turn the pack): all required surfaces and
+  // evidence → shared eligibility "complete" → back on the camera, verification starts by itself, once.
+  await addBackFromGallery(page);
+  await expect(guidance(page)).toHaveText(/Reviewing collected details…|Verifying your product…/); // in the pill, before the loader
   await expect(page.getByTestId("camera-view").getByTestId("camera-guidance").locator("svg")).toHaveCount(1); // ✓
   await expect(checks(page).locator('[data-captured="false"]')).toHaveCount(0);
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
+  await expect(page.getByTestId("manual-capture")).toHaveCount(0); // capture stops
   await noPageScroll(page);
   await page.screenshot({ path: "test-results/screens/mobile-scanned.png" });
   const modal = page.getByTestId("analysis-modal");
@@ -150,6 +211,7 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
   await expect(page.getByTestId("verify-modal")).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
   expect(analyze, "verification started exactly once").toHaveLength(1);
+  expect(uploads.maxInFlight, "never two uploads at once").toBe(1);
 
   const phone = `+23481${Math.floor(10000000 + Math.random() * 89999999)}`;
   await page.getByTestId("contact-input").fill(phone);
@@ -216,9 +278,8 @@ test("mobile: guided camera session → shared checkpoints → automatic verific
 
 test("mobile: gallery opens the existing upload flow, photos carry over, unreadable barcode → precise guidance (no manual entry)", async ({ page }) => {
   await page.goto("/scan");
-  await cameraReady(page);
-  await page.getByTestId("tap-to-scan").click();
-  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
+  await startScan(page);
+  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true"); // captured by itself
 
   await page.getByTestId("open-gallery").click();
   await expect(page.getByTestId("upload-capture")).toBeVisible(); // the approved upload flow, not a separate system
@@ -233,7 +294,11 @@ test("mobile: gallery opens the existing upload flow, photos carry over, unreada
 
   await page.getByTestId("back-to-camera").click();
   await cameraReady(page);
-  await expect(guidance(page)).toHaveText("Almost done — keep the barcode flat and in frame");
+  await expect(page.getByTestId("scanner-start")).toHaveCount(0); // back from the gallery: scanning resumes, no second Start tap
+  // The same unreadable back twice was one more attempt at the barcode: the next instruction tries elsewhere.
+  // Phase 31.2: first the plain request ("Show the barcode (check the back or side)"), then — not on the front or back — an area
+  // not shown yet.
+  await expect(guidance(page)).toHaveText("Show another side");
   await instructionAboveTap(page);
   const span = guidance(page).locator("span").last();
   expect(await span.evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1), "instruction not truncated").toBe(true);
@@ -241,15 +306,11 @@ test("mobile: gallery opens the existing upload flow, photos carry over, unreada
   await expect(check(page, "barcode")).toHaveAttribute("data-current", "true");
   await expect(check(page, "manufacturer")).toHaveAttribute("data-captured", "true");
   await page.getByTestId("manage-photos").click();
-  await expect(page.locator('[data-testid="photo-item"]').filter({ hasText: "Barcode not readable" })).toHaveCount(1);
+  await expect(page.locator('[data-testid="photo-item"]').filter({ hasText: "Barcode not readable" })).toHaveCount(2); // both back photos
   await page.getByTestId("close-photos").click();
-  await expect.poll(async () => {
-    const b = await check(page, "barcode").boundingBox();
-    return !!b && b.x >= 0 && b.x + b.width <= (page.viewportSize()?.width ?? 0) + 1;
-  }, { message: "current checkpoint in sight" }).toBe(true);
   await page.waitForTimeout(1500);
-  await expect(page.getByTestId("analysis-modal")).toHaveCount(0); // barcode never bypassed automatically
-  await expect(page.getByTestId("continue-without-barcode")).toBeVisible(); // shared rule: explicit choice after repeated attempts
+  await expect(page.getByTestId("analysis-modal")).toHaveCount(0); // still within the barcode's bounded attempts
+  await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0); // never a "continue without" button
   await expectNoManualBarcodeEntry(page);
   await noPageScroll(page);
   await page.screenshot({ path: "test-results/screens/mobile-camera-barcode.png" });
@@ -262,40 +323,48 @@ test("mobile: pouch needs front and back only (then verifies by itself); jar ask
   await page.getByTestId("open-gallery").click();
   await page.getByTestId("file-input").setInputFiles(await solidPng(page, "#c81ec8", "pouch.png", true));
   await expect(page.getByTestId("view-card")).toHaveCount(1);
+  const uploads = trackUploads(page);
   await page.getByTestId("back-to-camera").click();
   await cameraReady(page);
-  await expect(guidance(page)).toHaveText("Now show the back of the package");
   await expect(check(page, "barcode")).toHaveAttribute("data-current", "true");
-  await page.getByTestId("tap-to-scan").click();
-  await expect(page.getByTestId("analysis-modal")).toBeVisible(); // front + back is enough for a pouch
-  await expect(page.getByTestId("verify-modal")).toBeVisible({ timeout: 30_000 });
-  expect(analyze).toHaveLength(1);
+  await expect(page.locator('[data-surface="back"][data-current="true"]')).toBeAttached(); // the pouch's back is next
+  // The test camera shows a FRONT: it's captured for the requested back, recognised as a front, and NOT accepted.
+  await expect.poll(() => uploads.hints[0], { timeout: 10_000 }).toBe("show_back_label");
+  await expect(guidance(page)).toHaveText("Show the back of the product"); // a movement, not "already captured"
+  await page.waitForTimeout(2000);
+  expect(analyze, "a front shown for the back never starts verification").toHaveLength(0);
+  await expect(page.locator('[data-surface="back"][data-captured="false"]')).toBeAttached();
 
+  // A new product: close this scan first (re-opening /scan in the same tab would resume it — Phase 31.1).
+  await page.getByTestId("close-scanner").click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/scan"));
   await page.goto("/scan");
   await cameraReady(page);
   await page.getByTestId("open-gallery").click();
   await page.getByTestId("file-input").setInputFiles(await solidPng(page, "#d01e1e", "jar.png", true));
   await expect(page.getByTestId("view-card")).toHaveCount(1);
+  const jarUploads = trackUploads(page);
   await page.getByTestId("back-to-camera").click();
   await cameraReady(page);
-  await expect(guidance(page)).toHaveText("Now show the back label");
+  // The jar's next view comes from the server (back label), and the camera captures exactly that request.
+  await expect.poll(() => jarUploads.hints[0], { timeout: 10_000 }).toBe("show_back_label");
   await noOldViewChips(page);
 });
 
 test("mobile: verification never starts while the authoritative eligibility says no — even if every checkpoint looks done", async ({ page }) => {
   const analyze = countAnalyze(page);
   await page.goto("/scan");
-  await cameraReady(page);
   // Server progress with every checkpoint captured but sufficient=false (e.g. the server needs the barcode to identify).
   await page.route("**/api/scans/*/images", async (route) => {
     const res = await route.fetch();
-    const json = (await res.json()) as { items: { captured: boolean }[]; sufficient: boolean; canContinueWithoutBarcode: boolean };
+    const json = (await res.json()) as { items: { captured: boolean }[]; surfaces: { confirmed: boolean }[]; sufficient: boolean; canContinueWithoutBarcode: boolean };
     json.items = json.items.map((i) => ({ ...i, captured: true }));
+    json.surfaces = json.surfaces.map((x) => ({ ...x, confirmed: true }));
     json.sufficient = false;
     json.canContinueWithoutBarcode = false;
     await route.fulfill({ response: res, json });
   }, { times: 1 });
-  await page.getByTestId("tap-to-scan").click();
+  await startScan(page);
   await expect(checks(page).locator('[data-captured="false"]')).toHaveCount(0);
   await page.waitForTimeout(2000);
   expect(analyze).toHaveLength(0);
@@ -305,40 +374,45 @@ test("mobile: verification never starts while the authoritative eligibility says
 
 test("mobile: a poor capture gives a corrective instruction and the retake replaces it", async ({ page }) => {
   await page.goto("/scan");
-  await cameraReady(page);
   const imageCounts: number[] = [];
   page.on("response", async (r) => {
     if (r.request().method() === "POST" && /\/api\/scans\/[^/]+\/images$/.test(r.url())) imageCounts.push(((await r.json()) as { imageCount: number }).imageCount);
   });
   // Simulate the server judging the first frame blurry (the fake camera can't produce a blurred frame).
+  // The retake is held back a little so the in-between state can be asserted (frame analysis is fast once warm).
+  await page.route("**/api/scans/*/images", async (route) => { // reached only once the one-off mock below is used up
+    await new Promise((r) => setTimeout(r, 4000));
+    return route.continue();
+  });
   await page.route("**/api/scans/*/images", async (route) => {
     const res = await route.fetch();
     const json = (await res.json()) as {
       lastImage: { id: string; usable: boolean; issues: string[] };
-      images: { id: string; usable: boolean; issues: string[]; found: string[] }[];
+      images: { id: string; usable: boolean; issues: string[]; found: string[]; surfaces?: string[] }[];
       items: { captured: boolean }[];
+      surfaces?: { confirmed: boolean }[];
       sufficient: boolean;
     };
     json.lastImage = { ...json.lastImage, usable: false, issues: ["motion_blur"] };
-    json.images = json.images.map((i) => (i.id === json.lastImage.id ? { ...i, usable: false, issues: ["motion_blur"], found: [] } : i));
+    json.images = json.images.map((i) => (i.id === json.lastImage.id ? { ...i, usable: false, issues: ["motion_blur"], found: [], surfaces: [] } : i));
     json.items = json.items.map((i) => ({ ...i, captured: false }));
+    json.surfaces = json.surfaces?.map((x) => ({ ...x, confirmed: false })); // a poor photo confirms no surface either
     json.sufficient = false;
     await route.fulfill({ response: res, json });
   }, { times: 1 });
-  await page.getByTestId("tap-to-scan").click();
-  await expect(guidance(page)).toHaveText("Too blurry — hold your phone steady and try again"); // same pill location
-  await instructionAboveTap(page);
+  await startScan(page);
+  await expect(guidance(page)).toHaveText("We need a clearer photo — keep still for a moment"); // the fix, in the same pill; never a judgement on the product
   await expect(captured(page)).toHaveCount(0); // a poor photo is never evidence
-  await page.getByTestId("tap-to-scan").click(); // immediate retake, same camera session
-  await expect(guidance(page)).toHaveText("Product identified");
+  await instructionAboveTap(page);
+  // Auto-capture tries again by itself after a short pause, in the same camera session.
+  await expect(guidance(page)).toHaveText("Photo captured", { timeout: 8000 });
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
   // Server truth: after the retake the scan still holds exactly one photo (the poor one was replaced, not added to).
   await expect.poll(() => imageCounts).toEqual([1, 1]);
 });
 
-test("mobile: repeated poor captures open the retry sheet with guidance for what failed", async ({ page }) => {
+test("mobile: repeated poor captures pause auto-capture and open the retry sheet with guidance for what failed", async ({ page }) => {
   await page.goto("/scan");
-  await cameraReady(page);
   await page.route("**/api/scans/*/images", async (route) => {
     const res = await route.fetch();
     const json = (await res.json()) as {
@@ -353,11 +427,10 @@ test("mobile: repeated poor captures open the retry sheet with guidance for what
     json.sufficient = false;
     await route.fulfill({ response: res, json });
   }, { times: 2 });
-  await page.getByTestId("tap-to-scan").click();
-  await expect(guidance(page)).toContainText(/glare/i);
+  await startScan(page);
+  await expect(guidance(page)).toHaveText("Tilt the product slightly");
   await expect(page.getByTestId("retry-sheet")).toHaveCount(0); // one poor photo: the pill is enough
-  await page.getByTestId("tap-to-scan").click();
-  const sheet = page.getByTestId("retry-sheet");
+  const sheet = page.getByTestId("retry-sheet"); // the second poor photo (taken automatically) pauses auto-capture
   await expect(sheet).toBeVisible();
   await expect(sheet).toContainText("Please check the following before trying again");
   await expect(sheet.getByTestId("retry-items")).toContainText("Tilt the product away from lights to avoid glare");
@@ -366,8 +439,75 @@ test("mobile: repeated poor captures open the retry sheet with guidance for what
   await page.screenshot({ path: "test-results/screens/mobile-retry-sheet.png" });
   await page.getByTestId("retry-sheet-action").click();
   await expect(sheet).toHaveCount(0);
-  await page.getByTestId("tap-to-scan").click(); // camera still live: the retry works
-  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
+  // Camera still live: scanning resumes by itself and the next capture works.
+  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true", { timeout: 8000 });
+});
+
+test("mobile: a temporary AI failure is recoverable — no mismatch, nothing stored, scanning carries on", async ({ page }) => {
+  await page.goto("/scan");
+  await page.route("**/api/scans/*/images", (route) => route.fulfill({ status: 503, json: { error: "frame_unreadable" } }), { times: 1 });
+  await startScan(page);
+  await expect(guidance(page)).toHaveText("We couldn't check that photo. Try another view.");
+  await expect(page.getByText(/suspicious|mismatch|counterfeit|fake/i)).toHaveCount(0);
+  await expect(captured(page)).toHaveCount(0);
+  // The live scan continues by itself after a short backoff.
+  await expect(guidance(page)).toHaveText("Photo captured", { timeout: 10_000 });
+  await page.getByTestId("manage-photos").click();
+  await expect(page.getByTestId("photo-item")).toHaveCount(1); // the failed view was never kept
+
+  // Upload path: the same failure is a plain retry message, and the next photo works.
+  await page.getByTestId("close-photos").click();
+  await page.getByTestId("open-gallery").click();
+  await page.route("**/api/scans/*/images", (route) => route.fulfill({ status: 503, json: { error: "frame_unreadable" } }), { times: 1 });
+  await page.getByTestId("file-input").setInputFiles(PHOTO);
+  await expect(page.getByText("We couldn't analyse that photo. Please try another view.")).toBeVisible();
+  await expect(page.getByTestId("view-card")).toHaveCount(1);
+  await page.getByTestId("file-input").setInputFiles(PHOTO);
+  await expect(page.getByTestId("view-card")).toHaveCount(2); // uploads keep working: analysed straight away, next view shown
+});
+
+test("mobile: provider not available (the 404 incident) pauses the scanner after ONE request — no loop, shutter disabled, code shown", async ({ page }) => {
+  await page.goto("/scan");
+  let uploads = 0;
+  await page.route("**/api/scans/*/images", (route) => {
+    uploads++;
+    return route.fulfill({ status: 503, json: { error: "ai_unavailable", diag: "AI-404" } });
+  });
+  await startScan(page);
+  const sheet = page.getByTestId("service-sheet");
+  await expect(sheet).toBeVisible({ timeout: 10_000 });
+  await expect(sheet).toContainText("Verification service is unavailable.");
+  await expect(sheet).toContainText("AI-404");
+  await expect(sheet).not.toContainText(/blur|glare|steady|another view|clearer/i); // never blamed on the photo
+  await expect(page.getByTestId("service-close")).toBeVisible(); // configuration problem: no retry from the scanner
+  await expect(page.getByTestId("service-retry")).toHaveCount(0);
+  await expect(page.getByText(/suspicious|mismatch|counterfeit|fake/i)).toHaveCount(0);
+  // A stationary product must never keep generating requests.
+  await page.waitForTimeout(10_000);
+  expect(uploads).toBe(1);
+  const shutter = page.getByTestId("manual-capture");
+  if (await shutter.count()) await expect(shutter).toBeDisabled();
+});
+
+test("mobile: rate limited (429) pauses with a cool-down; only an explicit retry sends again", async ({ page }) => {
+  await page.goto("/scan");
+  let uploads = 0;
+  await page.route("**/api/scans/*/images", (route) => {
+    uploads++;
+    return uploads === 1
+      ? route.fulfill({ status: 429, json: { error: "ai_rate_limited", diag: "AI-429", retryAfterSeconds: 2 } })
+      : route.continue();
+  });
+  await startScan(page);
+  const sheet = page.getByTestId("service-sheet");
+  await expect(sheet).toBeVisible({ timeout: 10_000 });
+  await expect(sheet).toContainText("Verification limit reached. Try again later.");
+  await page.waitForTimeout(3_000);
+  expect(uploads).toBe(1); // no automatic resume, even after Retry-After
+  const retry = page.getByTestId("service-retry");
+  await expect(retry).toBeEnabled({ timeout: 35_000 });
+  await retry.click();
+  await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true", { timeout: 10_000 });
 });
 
 test("mobile: camera permission denied → gallery fallback, no technical error", async ({ page }) => {
@@ -377,9 +517,12 @@ test("mobile: camera permission denied → gallery fallback, no technical error"
     });
   });
   await page.goto("/scan");
-  await expect(page.getByTestId("camera-unavailable")).toContainText("Camera not available");
+  // A denial is explained as such (how to allow it), never as a technical error.
+  await expect(page.getByTestId("camera-unavailable")).toContainText("Camera access is off");
+  await expect(page.getByTestId("camera-unavailable")).toHaveAttribute("data-reason", "denied");
   await expect(page.getByText(/NotAllowedError|Permission denied|DOMException/)).toHaveCount(0);
-  await expect(page.getByTestId("tap-to-scan")).toHaveCount(0);
+  await expect(page.getByTestId("scanner-start")).toHaveCount(0);
+  await expect(page.getByTestId("manual-capture")).toHaveCount(0);
   await page.screenshot({ path: "test-results/screens/mobile-camera-unavailable.png" });
   await page.getByTestId("fallback-photos").click();
   await expect(page.getByTestId("upload-capture")).toBeVisible();
@@ -388,25 +531,32 @@ test("mobile: camera permission denied → gallery fallback, no technical error"
 });
 
 for (const [w, h] of [[375, 812], [390, 844], [430, 932], [375, 640]] as const) {
-  test(`mobile scanner layout ${w}x${h}: controls reachable, instruction under Tap to scan, no scrolling`, async ({ page }) => {
+  test(`mobile scanner layout ${w}x${h}: controls reachable, instruction above the centre control, no scrolling`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/scan");
     await cameraReady(page);
-    await page.getByTestId("tap-to-scan").click();
+    for (const id of ["scanner-start", "camera-guidance", "open-gallery", "flash"]) {
+      const b = await page.getByTestId(id).boundingBox();
+      expect(b && b.y >= 0 && b.y + b.height <= h && b.x >= 0 && b.x + b.width <= w, `${id} visible at ${w}x${h} before start`).toBe(true);
+    }
+    await instructionAboveTap(page);
+    await startScan(page);
     await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
-    await expect(guidance(page)).toHaveText("Now show the back of the box", { timeout: 4000 });
-    for (const id of ["tap-to-scan", "camera-guidance", "open-gallery", "manage-photos", "flash"]) {
+    await expect(guidance(page)).toHaveText("Show the back of the product", { timeout: 4000 });
+    for (const id of ["manual-capture", "camera-guidance", "open-gallery", "manage-photos", "flash"]) {
       const b = await page.getByTestId(id).boundingBox();
       expect(b && b.y >= 0 && b.y + b.height <= h && b.x >= 0 && b.x + b.width <= w, `${id} visible at ${w}x${h}`).toBe(true);
     }
     await instructionAboveTap(page);
-    const cur = await currentCheck(page).first().boundingBox();
-    expect(cur && cur.x >= 0 && cur.x + cur.width <= w + 1 && cur.y + cur.height <= h, "current checkpoint visible").toBe(true);
+    // No checkpoint row any more: nothing besides the instruction competes for attention.
+    await expect(page.locator("[data-surface], [data-evidence]").filter({ visible: true })).toHaveCount(0);
     const close = await page.getByRole("button", { name: "Close scanner" }).boundingBox();
     expect(close && close.x + close.width <= w).toBe(true);
     await noPageScroll(page);
+    const shutter = await page.getByTestId("manual-capture").boundingBox();
+    expect(shutter && shutter.width >= 44 && shutter.height >= 44, "manual shutter is a real touch target").toBe(true);
     await page.screenshot({ path: `test-results/screens/mobile-scanner-${w}x${h}.png` });
-    await page.getByTestId("tap-to-scan").click();
+    await addBackFromGallery(page);
     await expect(page.getByTestId("analysis-modal")).toBeVisible(); // auto-verification; loader fits too
     await noPageScroll(page);
   });
@@ -451,14 +601,17 @@ test("mobile flashlight: toggles the real track torch on/off, resets when the st
   await flash.click();
   await expect(flash).toHaveAttribute("aria-pressed", "false");
   expect(await page.evaluate(() => (window as unknown as { __torch: boolean[] }).__torch)).toEqual([true, false]);
-  // Turn it on, then the stream ends (camera taken away): no stale "flash on", scanner keeps working.
+  // Turn it on, then the stream ends (camera taken away): no stale "flash on"; the scanner says the camera was
+  // interrupted (Phase 31.1) and one explicit tap brings it back.
   await flash.click();
   await expect(flash).toHaveAttribute("aria-pressed", "true");
   await page.evaluate(() => (window as unknown as { __stream: MediaStream }).__stream.getVideoTracks()[0]?.dispatchEvent(new Event("ended")));
   await expect(flash).toBeDisabled();
   await expect(flash).not.toHaveAttribute("aria-pressed", "true");
   await expect(flash).toHaveAttribute("aria-label", "Flashlight not available");
-  await expect(page.getByTestId("tap-to-scan")).toBeVisible();
+  await expect(page.getByTestId("camera-unavailable")).toHaveAttribute("data-reason", "interrupted");
+  await page.getByTestId("camera-retry").click();
+  await expect(page.getByTestId("scanner-start")).toBeEnabled({ timeout: 10_000 });
 });
 
 test("mobile flashlight: a rejected torch constraint never crashes; control becomes unavailable with feedback", async ({ page }) => {
@@ -471,6 +624,6 @@ test("mobile flashlight: a rejected torch constraint never crashes; control beco
   await expect(guidance(page)).toHaveText("Flashlight not available");
   await expect(flash).toBeDisabled();
   await expect(flash).toHaveAttribute("aria-label", "Flashlight not available");
-  await page.getByTestId("tap-to-scan").click(); // scanner unaffected
+  await startScan(page); // scanner unaffected
   await expect(check(page, "product_identity")).toHaveAttribute("data-captured", "true");
 });
