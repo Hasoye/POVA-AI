@@ -62,6 +62,9 @@ export function ScanFlow() {
   const creating = useRef<Promise<string | null> | null>(null);
   const restoring = useRef<Promise<void> | null>(null);
   const initialised = useRef(false);
+  // The result opens once (no duplicate navigation from the progress screen, the code step or a status follow-up).
+  const navigated = useRef(false);
+
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -158,6 +161,7 @@ export function ScanFlow() {
     clearSession();
     sessionKey.current = null;
     scanIdRef.current = null;
+    navigated.current = false;
     verifying.current = false;
     autoMemory.current = { accepted: [], rejected: [] };
     Object.values(previewsRef.current).forEach((u) => URL.revokeObjectURL(u));
@@ -181,6 +185,25 @@ export function ScanFlow() {
     router.push("/");
   }, [router]);
 
+  /** Straight to the result — once; the saved session ends here. */
+  const openResult = useCallback((id: string) => {
+    if (navigated.current) return;
+    navigated.current = true;
+    clearSession();
+    dbg("result_open");
+    router.push(`/result/${id}`);
+  }, [router]);
+
+  /**
+   * Analysed, waiting for the person's verification (an anonymous scan). A scan started while signed in — or signed in
+   * during scanning in any tab of this browser (the code verification attaches it then) — is already "completed" and
+   * opens the result directly, so a signed-in session never sees this step.
+   */
+  const toVerification = useCallback(() => {
+    verifying.current = true;
+    setPhase("verify");
+  }, []);
+
   /**
    * Where does this scan stand after analysis (or after an analyze answer that never arrived)? Read-only status
    * checks, bounded: awaiting verification → the verification step; completed → the result; capturing again → back
@@ -194,15 +217,15 @@ export function ScanFlow() {
         status = "unknown";
       }
       if (!alive.current) return;
-      if (status === "awaiting_auth") { verifying.current = true; setPhase("verify"); return; }
-      if (status === "completed") { clearSession(); router.push(`/result/${id}`); return; }
+      if (status === "awaiting_auth") { toVerification(); return; }
+      if (status === "completed") { openResult(id); return; }
       if (status === "capturing") { verifying.current = false; setPhase("capture"); return; }
       if (status === "failed") { clearSession(); fail(new ApiError(500, "analysis_failed"), "verify"); setPhase("error"); return; }
       await new Promise((r) => setTimeout(r, 1000)); // analysing (or unknown): look again shortly
     }
     fail(new ApiError(504, "analysis_slow"), "verify");
     setPhase("error");
-  }, [router]);
+  }, [openResult, toVerification]);
 
   // One verification per scan at a time (auto-verify on mobile, Verify now on desktop). The server also locks
   // the scan (capturing → analyzing), so a second request could never run a second analysis.
@@ -248,9 +271,10 @@ export function ScanFlow() {
   }, [scanId, followAnalysis]);
 
   const checksFinished = useCallback(() => {
-    if (outcome?.status === "completed") { clearSession(); router.push(`/result/${scanId}`); }
-    else setPhase("verify");
-  }, [outcome, router, scanId]);
+    if (!scanId) return;
+    if (outcome?.status === "completed") openResult(scanId);
+    else toVerification();
+  }, [outcome, scanId, openResult, toVerification]);
 
   // After the code is confirmed: the scan is attached to the account and its result shown. If it could not be attached
   // (the scan was started in another browser, or its 24-hour pre-verification window passed), say exactly that —
@@ -258,16 +282,16 @@ export function ScanFlow() {
   const revealed = useCallback(async (claimed: string | null) => {
     const id = claimed ?? scanId;
     if (!id) return;
-    if (claimed) { clearSession(); dbg("scan_revealed"); router.push(`/result/${claimed}`); return; }
+    if (claimed) { openResult(claimed); return; }
     try {
       const st = await api.status(id);
-      if (st.status === "completed") { clearSession(); router.push(`/result/${id}`); return; }
+      if (st.status === "completed") { openResult(id); return; }
     } catch { /* falls through to the explanation */ }
     dbg("scan_claim_failed");
     clearSession();
     setError({ message: ERROR_TEXT.claim_failed ?? "", code: "claim_failed", stage: "verify" });
     setPhase("error");
-  }, [router, scanId]);
+  }, [openResult, scanId]);
 
   if (phase === "blocked" && blocked) return <ScanCreationPaused until={blocked.until} onRetry={startAfresh} onHome={closeScanner} />;
 
@@ -298,7 +322,7 @@ export function ScanFlow() {
   // The camera opens straight away; the scan record is created only when Start is tapped (or a photo is added).
   const capture =
     mode === "camera" ? (
-      <CameraCapture key={epoch} scanId={scanId} onStart={ensureScan} resumed={resumed} onStartOver={startAfresh} demo={demo} progress={progress} onProgress={setProgress} onVerify={verifyNow}
+      <CameraCapture key={epoch} suspended={phase !== "capture"} scanId={scanId} onStart={ensureScan} resumed={resumed} onStartOver={startAfresh} demo={demo} progress={progress} onProgress={setProgress} onVerify={verifyNow}
         previews={previews} setPreviews={setPreviews} autoStart={resumeCamera} memory={autoMemory} serviceError={serviceError}
         onUseUpload={() => { setResumeCamera(true); setMode("upload"); }} onClose={closeScanner} />
     ) : mode === "upload" ? (

@@ -70,7 +70,12 @@ describe("autonomous inspection: evidence recovery", () => {
     expect(p.inspection.limitations.map((l) => l.text)).toContain("The barcode could not be read clearly.");
   });
   it("the model's suggestion is used only when valid for the objective and the packaging form", () => {
-    const tilt = run("sachet_pouch", [FRONT(), BACK_MAKER({ suggestion: { action: "tilt_towards", target: "barcode" } })]);
+    // Phase 32: a detail not seen yet is first asked for with its usual location; the model's valid suggestion is
+    // used once that request has been tried without result.
+    const withTilt = [FRONT(), BACK_MAKER({ suggestion: { action: "tilt_towards", target: "barcode" } })];
+    expect(run("sachet_pouch", withTilt).next?.short).toBe("Show the barcode (check the back or side)");
+    const asked: InspectionAttempt[] = [{ objective: "barcode", achieved: false, productive: false, instruction: "Show the barcode (check the back or side)" }];
+    const tilt = run("sachet_pouch", withTilt, asked);
     expect(tilt.next?.short).toBe("Tilt the product slightly");
     // Rotating a flat pouch isn't a thing: refused, the deterministic wording is used instead.
     const deterministic = run("sachet_pouch", [FRONT(), BACK_MAKER()]).next?.short;

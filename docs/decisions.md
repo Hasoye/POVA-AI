@@ -164,3 +164,16 @@ The PRD is the source of truth. Where it leaves a value or edge case open, the i
   choice and can only produce "unable to verify".
 - The development AI stand-in recognises only the fictional fixtures and test colours; real packaging (e.g. the
   White Oats test) yields valid but empty readings by design. It was not changed to "recognise" real products.
+
+## Phase 32 decisions (2026-12-01)
+- Removed the "Reveal result" confirmation; nothing replaces it. Verification outcomes and ownership checks unchanged.
+- Product not found: icon + "Product not found" + "Not in our verified database yet. This doesn't mean it's fake."
+  The evidence checklist and limitations stay (as an unlabelled-heading region named "What we could read from your
+  photos"). Notify us: "Request a product review. We'll let you know when it's available."; "Upload product image
+  (optional)"; upload hint "N more images · JPG, PNG, WebP · 10 MB each" (dynamic; "Up to 3…" when none attached);
+  email hint "We'll email you when it's available."
+- A contextual detail request ("Show manufacturer details (usually on the back)", barcode, expiry) is asked BEFORE a
+  live model's generic movement suggestion; the suggestion is used once that request was tried without result.
+- **Recommended, not changed (deployment configuration):** run the Vercel functions in the same region as the
+  Supabase project (Vercel project settings → Functions → Region, or `regions` in vercel.json). Every photo still needs
+  ~20–30 sequential database round trips; at a cross-region distance each costs tens of milliseconds.

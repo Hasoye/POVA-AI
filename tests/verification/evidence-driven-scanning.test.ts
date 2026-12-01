@@ -123,3 +123,18 @@ describe("contextual copy (Phase 31.3)", () => {
     }
   });
 });
+
+describe("manufacturer location guidance in the live pathway (Phase 32)", () => {
+  it("the contextual request wins over a generic movement the model suggested", () => {
+    const back = f(["barcode"], "back", { suggestion: { action: "turn_over", target: "any" } });
+    const p = run("box_carton", [FRONT(), back]);
+    expect(p.inspection.current).toBe("manufacturer");
+    expect(p.next?.short).toBe("Show manufacturer details (usually on the back)");
+    expect(p.next?.short.length).toBeLessThanOrEqual(52);
+  });
+  it("after that request was tried without result, the movement and area search take over (no repetition)", () => {
+    const back = f(["barcode"], "back", { suggestion: { action: "show_side", target: "manufacturer" } });
+    const p = run("box_carton", [FRONT(), back], [{ objective: "manufacturer", achieved: false, productive: false, instruction: "Show manufacturer details (usually on the back)" }]);
+    expect(p.next?.short).not.toBe("Show manufacturer details (usually on the back)");
+  });
+});

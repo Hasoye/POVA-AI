@@ -252,11 +252,13 @@ describe("poor quality never counts against the product", () => {
   });
   it("a failed frame analysis stores nothing and is reported as a classified failure (not evidence, not a verdict)", () => {
     const scans = readFileSync("src/lib/server/scans.ts", "utf8").replace(/\r\n/g, "\n");
-    const call = scans.indexOf("const r = await guardedAnalyzeFrame(scanId, ");
+    // (Phase 32: the photo upload runs alongside the AI request; a failed analysis still removes it and records nothing.)
+    const call = scans.indexOf("guardedAnalyzeFrame(scanId, ");
     expect(call).toBeGreaterThan(0);
-    const after = scans.slice(call, call + 400);
-    expect(after).toContain('if (!r.ok) {\n      await storage().remove("scan-images", [objectPath])');
+    const after = scans.slice(call, call + 500);
+    expect(after).toMatch(/if \(!r\.ok\) \{\n\s+await stored\.then\(\(\) => storage\(\)\.remove\("scan-images", \[objectPath\]\)\)/);
     expect(after).toContain("throw aiScanError(r);");
+    expect(after.indexOf("throw aiScanError(r);")).toBeLessThan(after.indexOf("await stored;"));
     expect(readFileSync("src/lib/server/http.ts", "utf8")).toMatch(/frame_unreadable: 503, ai_unavailable: 503, ai_rate_limited: 429/);
   });
 });

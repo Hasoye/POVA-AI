@@ -54,3 +54,7 @@ export const QuestionIcon = ({ size = 24, color = "currentColor" }: P) => (
 export const FlagIcon = ({ size = 20, color = "currentColor" }: P) => (
   <svg {...s(size)}><path d="M5.5 21V4.5m0 0h10.25l-1.75 4 1.75 4H5.5" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
 );
+/** Search with no result (neutral "not found in the verified database" — never a warning or a counterfeit sign). */
+export const SearchOffIcon = ({ size = 36, color = "#8c8c8c" }: P) => (
+  <svg {...s(size)}><circle cx="10.5" cy="10.5" r="6.5" stroke={color} strokeWidth="1.3" /><path d="M15.25 15.25L20 20M8 10.5h5" stroke={color} strokeWidth="1.3" strokeLinecap="round" /></svg>
+);

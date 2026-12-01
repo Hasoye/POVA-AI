@@ -8,7 +8,13 @@ import styles from "./Verifying.module.css";
 /** Minimum time a stage is shown as active, so fast checks are readable without fake waiting. */
 const HOLD_DONE_MS = 380;
 const HOLD_SKIPPED_MS = 220;
-const COMPLETE_MS = 900;
+/**
+ * Once the server has FINISHED (the final stage list is in), the remaining checkmarks only replay work that is already
+ * done: they advance quickly instead of each waiting 380 ms (measured floor before: 8 × 380 ms + 900 ms ≈ 3.9 s of
+ * waiting after verification was already complete). Nothing is shown as done before the server says it is.
+ */
+const HOLD_FINAL_MS = 120;
+const COMPLETE_MS = 400;
 const POLL_MS = 450;
 
 /**
@@ -59,7 +65,7 @@ export function VerificationProgress({ scanId, final, onFinished }: { scanId: st
     }
     const s = server[cursor];
     if (!s || (s.status !== "done" && s.status !== "skipped")) return;
-    const hold = s.status === "skipped" ? HOLD_SKIPPED_MS : HOLD_DONE_MS;
+    const hold = final ? HOLD_FINAL_MS : s.status === "skipped" ? HOLD_SKIPPED_MS : HOLD_DONE_MS;
     const wait = Math.max(0, hold - (Date.now() - activeSince.current));
     const t = setTimeout(() => {
       activeSince.current = Date.now();

@@ -135,6 +135,10 @@
 .notFoundPage { gap: 0; }
 .notFound { width: 600px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 32px; }
 .notFake { color: var(--muted); font-size: 13px; line-height: 1.5; text-wrap: balance; }
+.notFoundIcon { display: inline-flex; margin-bottom: -4px; }
+.notFoundBody { text-wrap: balance; }
+/* Without its own heading the checklist keeps the full column width it had before (Phase 32). */
+.summaryFull { align-self: stretch; }
 .notFake svg { display: inline-block; vertical-align: -3px; margin-right: 6px; }
 @media (max-width: 767px) {
   .notFound { gap: 24px; }

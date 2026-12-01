@@ -88,13 +88,18 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await expect(page.getByTestId("result-page")).toHaveAttribute("data-verdict", "unable_to_verify");
   await expect(page.getByTestId("result-page")).toHaveAttribute("data-view", "product-not-found");
   await expect(page.getByRole("heading", { name: "Product not found" })).toBeVisible();
-  await expect(page.getByText("We don't have this product in our verified database yet but you can notify us by filling the form below.")).toBeVisible();
-  await expect(page.getByText(/does not mean it is fake/).first()).toBeVisible();
+  // Phase 32: one neutral status — icon, heading, one line (unregistered is not counterfeit).
+  await expect(page.getByTestId("not-fake-note")).toHaveText("Not in our verified database yet. This doesn’t mean it’s fake.");
+  await expect(page.getByTestId("not-found-icon")).toBeVisible();
+  await expect(page.getByText("We don't have this product in our verified database yet but you can notify us by filling the form below.")).toHaveCount(0);
   await expect(page.getByTestId("result-hero")).toHaveCount(0); // a dedicated page, not a verdict screen
   // The inspection summary still helps: what was read, what wasn't (neutral), and that authenticity isn't established.
   const summary = page.getByTestId("inspection-summary");
   await expect(summary).toBeVisible();
-  await expect(page.getByTestId("inspection-note")).toHaveText("We couldn't match this product to a supported catalogue entry, so its authenticity has not been established.");
+  // The repeated heading/paragraph is gone; the checklist itself stays (a labelled region for assistive tech).
+  await expect(page.getByTestId("inspection-note")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What we could read from your photos" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "What we could read from your photos" })).toBeVisible();
   await expect(summary.locator('[data-detail="product_identity"]')).toHaveAttribute("data-state", "captured");
   await expect(summary.locator('[data-detail="manufacturer"]')).toHaveAttribute("data-state", "captured");
   await expect(summary.locator('[data-state]:not([data-state="captured"]) svg')).toHaveCount(0); // no red icons for unavailable details
@@ -103,7 +108,11 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await expect(page.getByTestId("report-link")).toHaveCount(0);
   await expect(page.getByText(/Verification Id/i)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Notify us about this product" })).toBeVisible();
-  await expect(page.getByText("We'll use your email to notify you when this product becomes available for verification.")).toBeVisible();
+  await expect(page.getByTestId("request-intro")).toHaveText("Request a product review. We’ll let you know when it’s available.");
+  await expect(page.getByTestId("request-email-hint")).toHaveText("We’ll email you when it’s available.");
+  await expect(page.getByText("Upload product image (optional)")).toBeVisible();
+  await expect(page.getByText(/Photo from your scan|Attached automatically/)).toHaveCount(0);
+  await expect(page.getByTestId("request-upload-hint")).toHaveText("2 more images · JPG, PNG, WebP · 10 MB each");
 
   // Email-verified user: their email is prefilled (and editable).
   await expect(page.getByTestId("request-email")).toHaveValue(email);
@@ -163,6 +172,7 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await (await chooser).setFiles(UNKNOWN);
   await expect(page.getByTestId("request-files").locator("li")).toHaveCount(1);
   await expect(page.getByTestId("request-scan-photo")).toBeVisible(); // extras are added alongside the scan photo
+  await expect(page.getByTestId("request-upload-hint")).toHaveText("1 more image · JPG, PNG, WebP · 10 MB each"); // dynamic count
   await page.screenshot({ path: "test-results/screens/desktop-product-not-found-form.png", fullPage: true });
 
   const before = requestFiles();

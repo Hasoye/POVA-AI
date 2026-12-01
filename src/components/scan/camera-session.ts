@@ -221,7 +221,17 @@ export class CameraSession {
   private releaseStream() {
     this.attaching = null;
     const stream = this.snap.stream;
-    if (stream) { for (const t of stream.getTracks()) t.stop(); this.deps.log?.("stream_stop"); }
+    if (stream) {
+      for (const t of stream.getTracks()) {
+        // A flashlight that is on is switched off before the track stops (some browsers keep the light on otherwise).
+        try {
+          const settings = (t.getSettings?.() ?? {}) as MediaTrackSettings & { torch?: boolean };
+          if (settings.torch === true) void t.applyConstraints({ advanced: [{ torch: false } as MediaTrackConstraintSet] }).catch(() => undefined);
+        } catch { /* not supported: stopping the track is enough */ }
+        t.stop();
+      }
+      this.deps.log?.("stream_stop");
+    }
     if (this.frameTimer !== null) { this.deps.clearTimeout(this.frameTimer); this.frameTimer = null; }
     this.detachVideo?.();
     this.detachVideo = null;

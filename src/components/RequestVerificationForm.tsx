@@ -9,6 +9,13 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+/** One short line: how many more images, which types, how large (the limits themselves are unchanged). */
+export function uploadHint(remaining: number): string {
+  if (remaining <= 0) return `${MAX_IMAGES} images added · JPG, PNG, WebP · 10 MB each`;
+  if (remaining >= MAX_IMAGES) return `Up to ${MAX_IMAGES} images · JPG, PNG, WebP · 10 MB each`;
+  return `${remaining} more image${remaining === 1 ? "" : "s"} · JPG, PNG, WebP · 10 MB each`;
+}
+
 type Errors = Partial<Record<"productName" | "notifyEmail" | "images" | "form", string>>;
 
 /** What the scan already read (server-side, from the stored scan): empty strings / null when it wasn't read. */
@@ -100,7 +107,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
     <form className={styles.card} onSubmit={submit} noValidate data-testid="request-form">
       <div className={styles.cardHead}>
         <h2 className={styles.cardTitle}>Notify us about this product</h2>
-        <p className={styles.cardSub}>We independently verify and add official product versions to our database. Tell us what this product is and we&apos;ll let you know when it&apos;s available.</p>
+        <p className={styles.cardSub} data-testid="request-intro">Request a product review. We&rsquo;ll let you know when it&rsquo;s available.</p>
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${uid}-product`}>Product name</label>
@@ -114,16 +121,12 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
         <input id={`${uid}-maker`} className={styles.input} value={manufacturerName} onChange={(e) => setManufacturerName(e.target.value)} placeholder="Enter name" maxLength={160} autoComplete="organization" data-testid="request-manufacturer" />
       </div>
       <div className={styles.field}>
-        <span className={styles.label} id={`${uid}-upload-label`}>Upload product image <span className={styles.optional}>(if available)</span></span>
+        <span className={styles.label} id={`${uid}-upload-label`}>Upload product image <span className={styles.optional}>(optional)</span></span>
         {scanImage && (
           <div className={styles.scanPhoto} data-testid="request-scan-photo">
             <img src={`/api/scans/${scanId}/images/${scanImage.id}`} alt="Product photo from your scan" className={styles.scanThumb} data-testid="request-scan-photo-img" />
-            <span className={styles.scanPhotoText}>
-              <span className={styles.scanPhotoTitle}>Photo from your scan</span>
-              <span className={styles.hint}>Attached automatically</span>
-            </span>
             <span className={styles.scanPhotoActions}>
-              <button type="button" className={styles.textBtn} data-testid="request-scan-photo-replace"
+              <button type="button" className={styles.textBtn} aria-label="Replace the photo from your scan" data-testid="request-scan-photo-replace"
                 onClick={() => { replacing.current = true; fileInput.current?.click(); }}>Replace</button>
               <button type="button" className={styles.fileRemove} aria-label="Remove the photo from your scan" data-testid="request-scan-photo-remove"
                 onClick={() => setScanImage(null)}>
@@ -153,7 +156,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
         <input ref={fileInput} type="file" accept={TYPES.join(",")} multiple hidden onChange={(e) => addFiles(e.target.files)} data-testid="request-file-input" />
         {errors.images
           ? <p className={styles.error} data-testid="request-images-error">{errors.images}</p>
-          : <p className={styles.hint}>{scanImage ? `You can add up to ${MAX_IMAGES - 1} more (JPG, PNG or WebP, 10 MB each).` : `Add up to ${MAX_IMAGES} photos (JPG, PNG or WebP, 10 MB each).`}</p>}
+          : <p className={styles.hint} data-testid="request-upload-hint">{uploadHint(MAX_IMAGES - keptScan - files.length)}</p>}
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${uid}-email`}>Your email address</label>
@@ -162,7 +165,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
           aria-invalid={!!errors.notifyEmail} aria-describedby={`${uid}-email-help`} data-testid="request-email" />
         {errors.notifyEmail
           ? <p id={`${uid}-email-help`} className={styles.error} data-testid="request-email-error">{errors.notifyEmail}</p>
-          : <p id={`${uid}-email-help`} className={styles.hint}>We&apos;ll use your email to notify you when this product becomes available for verification.</p>}
+          : <p id={`${uid}-email-help`} className={styles.hint} data-testid="request-email-hint">We&rsquo;ll email you when it&rsquo;s available.</p>}
       </div>
       {errors.form && <p className={styles.error} role="alert" data-testid="request-error">{errors.form}</p>}
       <button className={styles.submit} disabled={state === "sending"} data-testid="request-submit">

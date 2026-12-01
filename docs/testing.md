@@ -210,3 +210,14 @@ server); protection itself is tested by the script above. None of these send any
   finish → "unable to verify"; "Can't find the barcode?" → result shows "not found"; reload during verification;
   lost analyze answer; claim failure explained; wide corners intact.
 - Not covered automatically: real camera autofocus/exposure, iPhone Safari, live Gemini on real packaging.
+
+## Phase 32 (2026-12-01)
+- Unit: `tests/server/db-ordering.test.ts` (role/claims queued before the caller's queries; string parameters typed
+  as unknown), manufacturer guidance in `evidence-driven-scanning.test.ts`, updated `inspection.test.ts`.
+- E2E: `mobile-result-transition.spec.ts` (code → result automatically, no Reveal step; signed-in → result with no
+  code step; sign-in in another tab; one analysis, one navigation; flashlight off + camera released before
+  verification, no reopening during the code step), `responsive-result-copy.spec.ts` (320/375/390/430/1440 px),
+  updated `user-features.spec.ts`.
+- Latency method (local, isolated DB, dev providers): a TCP proxy between the app and Postgres adds a fixed one-way
+  delay (0 / 15 / 35 ms) to model app↔database distance; one scripted journey (create → 2 photos → analyze → code →
+  result page) timed over 5–7 runs, medians reported. Hosted (Vercel ↔ Supabase) latency itself was NOT measured.

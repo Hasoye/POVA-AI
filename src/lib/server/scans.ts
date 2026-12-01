@@ -181,7 +181,9 @@ export async function addImage(
   t.mark("dedupe");
   const imageId = randomUUID();
   const objectPath = scanImagePath(scanId, imageId, "jpg");
-  await storage().put("scan-images", objectPath, processed.bytes, "image/jpeg");
+  // Storing the photo and analysing it don't depend on each other: they run at the same time (the storage upload no
+  // longer delays the AI request). Nothing is recorded in the database until both have succeeded.
+  const stored = storage().put("scan-images", objectPath, processed.bytes, "image/jpeg");
 
   // AI frame check only on images that pass deterministic quality checks, through the usage guard (budget,
   // circuit breaker, single-flight). A failed analysis keeps nothing and changes no evidence: never a quality
@@ -189,13 +191,17 @@ export async function addImage(
   let frame: FrameAnalysis | null = null;
   if (processed.issues.length === 0 && !copyOf) {
     // The model gets the instruction that was on screen as context (explicitly not evidence of what it shows).
-    const r = await guardedAnalyzeFrame(scanId, await forModel(processed.bytes), before.inspection.instruction?.text ?? input.hint);
+    const [r] = await Promise.all([
+      guardedAnalyzeFrame(scanId, await forModel(processed.bytes), before.inspection.instruction?.text ?? input.hint),
+      stored.catch(() => undefined) // a storage failure is raised below, after the AI answer
+    ]);
     if (!r.ok) {
-      await storage().remove("scan-images", [objectPath]).catch(() => undefined);
+      await stored.then(() => storage().remove("scan-images", [objectPath])).catch(() => undefined);
       throw aiScanError(r);
     }
     frame = r.frame;
   }
+  await stored; // a failed upload fails the request exactly as before (nothing recorded)
   t.mark("ai");
   const issues = [...new Set([...processed.issues, ...(frame?.issues ?? [])])];
   const usable = issues.length === 0;
@@ -214,31 +220,35 @@ export async function addImage(
       if (!old) throw new ScanError("not_found");
       replacedPath = old.storage_path;
     }
+    // The rows for this photo are independent of each other: issued together (one round trip), all awaited before the
+    // packaging structure is refreshed from them.
+    const writes: Promise<unknown>[] = [];
     if (copyOf) {
       // Same rows as the analysed photo, re-attached to this one (evidence, observations, its hash, a barcode read).
-      await tx`insert into public.scan_evidence (scan_id, image_id, item) select scan_id, ${imageId}, item from public.scan_evidence where image_id = ${copyOf}`;
-      await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) select scan_id, ${imageId}, feature_key, value from public.extracted_features where image_id = ${copyOf}`;
-      await tx`insert into public.barcode_results (scan_id, value, entry, status, matched_variant_id, image_id)
-               select scan_id, value, entry, status, matched_variant_id, ${imageId} from public.barcode_results where image_id = ${copyOf}`;
+      writes.push(tx`insert into public.scan_evidence (scan_id, image_id, item) select scan_id, ${imageId}, item from public.scan_evidence where image_id = ${copyOf}`);
+      writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) select scan_id, ${imageId}, feature_key, value from public.extracted_features where image_id = ${copyOf}`);
+      writes.push(tx`insert into public.barcode_results (scan_id, value, entry, status, matched_variant_id, image_id)
+               select scan_id, value, entry, status, matched_variant_id, ${imageId} from public.barcode_results where image_id = ${copyOf}`);
     }
-    if (phash && frame) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${PHASH_KEY}, ${tx.json(phash)})`;
+    if (phash && frame) writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${PHASH_KEY}, ${tx.json(phash)})`);
     if (usable && frame) {
-      for (const item of frame.found) await tx`insert into public.scan_evidence (scan_id, image_id, item) values (${scanId}, ${imageId}, ${item})`;
+      for (const item of frame.found) writes.push(tx`insert into public.scan_evidence (scan_id, image_id, item) values (${scanId}, ${imageId}, ${item})`);
       // What this photo was OBSERVED to show (never the request): surfaces and the packaging structure as seen here.
-      for (const o of frame.surfaces) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${SURFACE_KEY}, ${tx.json(o)})`;
-      await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value)
-               values (${scanId}, ${imageId}, ${PACKAGING_KEY}, ${tx.json({ type: frame.packagingType, confidence: frame.packagingConfidence })})`;
+      for (const o of frame.surfaces) writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${SURFACE_KEY}, ${tx.json(o)})`);
+      writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value)
+               values (${scanId}, ${imageId}, ${PACKAGING_KEY}, ${tx.json({ type: frame.packagingType, confidence: frame.packagingConfidence })})`);
       if (frame.observed) {
         for (const [k, v] of Object.entries(frame.observed)) {
-          if (v) await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${"observed_" + k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}, ${tx.json(v)})`;
+          if (v) writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${"observed_" + k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}, ${tx.json(v)})`);
         }
       }
-      if (frame.barcode) await recordBarcode(tx, scanId, frame.barcode, imageId);
+      if (frame.barcode) writes.push(recordBarcode(tx, scanId, frame.barcode, imageId));
       const d: FrameDetails = { unclear: frame.unclear, absent: frame.absent, extras: frame.extras, suggestion: frame.suggestion };
       if (d.unclear?.length || d.absent?.length || d.extras?.length || (d.suggestion && d.suggestion.action !== "none")) {
-        await tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${DETAILS_KEY}, ${tx.json(d as never)})`;
+        writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${DETAILS_KEY}, ${tx.json(d as never)})`);
       }
     }
+    await Promise.all(writes);
     await refreshPackaging(tx, scanId); // progressive: every usable photo can refine (or a replacement undo) the structure
   });
   } catch (e) {
@@ -397,18 +407,26 @@ async function recordBarcode(tx: Tx, scanId: string, value: string, imageId: str
 
 async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Promise<ProgressDto> {
   return asService(async (tx) => {
-    const [scan] = await tx<{ packaging_type: PackagingType | null }[]>`select packaging_type from public.scans where id = ${scanId}`;
-    const images = await tx<{ id: string; quality_issues: string[]; requested_view: CaptureRequest | null }[]>`
-      select id, quality_issues, requested_view from public.scan_images where scan_id = ${scanId} order by created_at`;
-    const evidence = await tx<{ image_id: string; item: EvidenceItem }[]>`select image_id, item from public.scan_evidence where scan_id = ${scanId}`;
-    const seen = await tx<{ image_id: string; value: SurfaceObservation }[]>`
-      select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${SURFACE_KEY}`;
-    const details = await tx<{ image_id: string; value: FrameDetails }[]>`
-      select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${DETAILS_KEY}`;
-    // Durable inspection attempts: scan-level rows (no photo), so replacing or removing a photo never resets them.
-    const attempts = (await tx<{ value: InspectionAttempt }[]>`
-      select value from public.extracted_features where scan_id = ${scanId} and image_id is null and feature_key = ${ATTEMPT_KEY} order by created_at`).map((r) => r.value);
-    const ident = await barcodeIdentity(tx, scanId);
+    // Independent reads, issued together (postgres.js pipelines them on the transaction's connection): one round trip
+    // to the database instead of one per query. Same queries, same results.
+    const [[scan], images, evidence, seen, details, attemptRows, ident, packaging, visual, budgetLeft] = await Promise.all([
+      tx<{ packaging_type: PackagingType | null }[]>`select packaging_type from public.scans where id = ${scanId}`,
+      tx<{ id: string; quality_issues: string[]; requested_view: CaptureRequest | null }[]>`
+        select id, quality_issues, requested_view from public.scan_images where scan_id = ${scanId} order by created_at`,
+      tx<{ image_id: string; item: EvidenceItem }[]>`select image_id, item from public.scan_evidence where scan_id = ${scanId}`,
+      tx<{ image_id: string; value: SurfaceObservation }[]>`
+        select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${SURFACE_KEY}`,
+      tx<{ image_id: string; value: FrameDetails }[]>`
+        select image_id, value from public.extracted_features where scan_id = ${scanId} and feature_key = ${DETAILS_KEY}`,
+      // Durable inspection attempts: scan-level rows (no photo), so replacing or removing a photo never resets them.
+      tx<{ value: InspectionAttempt }[]>`
+        select value from public.extracted_features where scan_id = ${scanId} and image_id is null and feature_key = ${ATTEMPT_KEY} order by created_at`,
+      barcodeIdentity(tx, scanId),
+      packagingObservations(tx, scanId),
+      visualIdentity(tx, scanId),
+      frameBudgetLeft(tx, scanId)
+    ]);
+    const attempts = attemptRows.map((r) => r.value);
     const frames: FrameEvidence[] = images.map((i) => ({
       frameId: i.id,
       issues: i.quality_issues as FrameEvidence["issues"],
@@ -416,10 +434,8 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
       surfaces: seen.filter((o) => o.image_id === i.id).map((o) => o.value),
       ...(details.find((d) => d.image_id === i.id)?.value ?? {})
     }));
-    const packaging = await packagingObservations(tx, scanId);
     // A barcode read from a photo counts as barcode evidence.
     if (ident.value) frames.push({ frameId: "barcode", issues: [], found: ["barcode"] });
-    const visual = await visualIdentity(tx, scanId);
     const p = scanProgress({
       packagingType: scan?.packaging_type ?? "other_unknown",
       structure: packaging.structure,
@@ -428,7 +444,7 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
       requireBatchExpiry: (ident.category ?? visual.category) === "medicine",
       barcodeNeededFor: ident.value ? null : visual.need,
       attempts,
-      budgetLeft: await frameBudgetLeft(tx, scanId)
+      budgetLeft
     });
     const type = scan?.packaging_type ?? null;
     const views: ViewDto[] = frames.filter((f) => f.frameId !== "barcode").map((f, i) => {
@@ -503,9 +519,21 @@ class StageTracker {
       return u ? { key: s.key, ...u } : s;
     });
   }
+  /**
+   * Queues the write and returns at once (Phase 32: each awaited write used to hold the pipeline for a database round
+   * trip — about a second per analysis with a distant database). Writes stay in order; settle() waits for them.
+   * Stages are presentation only: a failed write never fails the analysis.
+   */
+  private chain: Promise<void> = Promise.resolve();
   async flush() {
     const value = this.stages;
-    await asService((tx) => tx`update public.scans set analysis_stages = ${tx.json(value as never)} where id = ${this.scanId}`);
+    this.chain = this.chain
+      .then(() => asService((tx) => tx`update public.scans set analysis_stages = ${tx.json(value as never)} where id = ${this.scanId}`))
+      .then(() => undefined, () => undefined);
+  }
+  /** Every queued stage write has reached the database. */
+  settle() {
+    return this.chain;
   }
   get value() {
     return this.stages;
@@ -569,8 +597,10 @@ async function runAnalysis(scanId: string, access: Access, enforceEligibility: b
     await persistResult(scanId, result, status);
     stages.set({ prepare: { status: "done" } });
     await stages.flush();
+    await stages.settle(); // the final stages are stored before the answer (status polling stays consistent)
     return { status, stages: stages.value };
   } catch (e) {
+    await stages.settle(); // no stage write may land after the resets below
     if (e instanceof ScanError && e.ai) {
       // Provider/budget failure during verification: nothing was decided. Back to capturing — photos, surfaces and
       // evidence are kept, and the person can try verifying again later (one explicit attempt at a time).

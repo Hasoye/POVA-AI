@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Footer } from "@/components/Footer";
-import { AlertIcon, CheckIcon, CrossIcon, FlagIcon, InfoIcon, QuestionIcon, ThumbDownIcon, ThumbUpIcon } from "@/components/Icons";
+import { AlertIcon, CheckIcon, CrossIcon, FlagIcon, InfoIcon, QuestionIcon, SearchOffIcon, ThumbDownIcon, ThumbUpIcon } from "@/components/Icons";
 import { ConfidenceChip } from "@/components/Status";
 import { Nav } from "@/components/Nav";
 import { VERDICT_LABEL } from "@/components/verdicts";
@@ -65,14 +65,15 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
       </>
     );
   }
-  const r = await getResult(userId, id);
+  // Independent owner-only reads, together (Phase 32: they used to run one after another). The account email is only
+  // used on Product not found; reading it alongside costs no extra wait.
+  const [r, flags, accountEmail] = await Promise.all([getResult(userId, id), scanFlags(userId, id), getAccountEmail(userId)]);
   if (!r) notFound();
-  const flags = await scanFlags(userId, id);
   const needsReference = r.nextAction === "request_product_verification";
 
   if (needsReference) {
     // Product not in our trusted references yet: a dedicated "Product not found" page (not a verdict screen).
-    const defaultEmail = (await getAccountEmail(userId)) ?? "";
+    const defaultEmail = accountEmail ?? "";
     // What the scan already read (stored extraction + the clearest photo), owner-only; no new AI call.
     const prefill = flags.requested ? undefined : await requestPrefill(userId, r.scanId);
     return (
@@ -82,13 +83,13 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
           <div className={styles.notFound}>
             <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} prefill={prefill} header={
               <header className={styles.head}>
+                {/* One neutral status: icon, heading, one line — unregistered is not counterfeit. */}
+                <span className={styles.notFoundIcon} aria-hidden data-testid="not-found-icon"><SearchOffIcon size={36} color="#8c8c8c" /></span>
                 <h1 className={styles.title}>Product not found</h1>
-                <p className={styles.sub}>We don&apos;t have this product in our verified database yet but you can notify us by filling the form below.</p>
-                <p className={styles.notFake} data-testid="not-fake-note"><InfoIcon size={16} color="#6e6a6a" />This does not mean it is fake — we just can&apos;t assess it yet.</p>
+                <p className={`${styles.sub} ${styles.notFoundBody}`} data-testid="not-fake-note">Not in our verified database yet. This doesn&rsquo;t mean it&rsquo;s fake.</p>
                 {r.inspection && (
                   // What the scan still collected: useful to the person (and prefilled below), never a verdict.
-                  <InspectionSummary inspection={r.inspection} title="What we could read from your photos"
-                    note="We couldn't match this product to a supported catalogue entry, so its authenticity has not been established." />
+                  <InspectionSummary inspection={r.inspection} title="What we could read from your photos" hideTitle />
                 )}
               </header>
             } />

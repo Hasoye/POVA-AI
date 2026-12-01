@@ -77,6 +77,11 @@ export function CameraCapture(props: {
   onClose: () => void;
   /** Returning to the camera within a scan (e.g. from the gallery): resume hands-free scanning without another tap. */
   autoStart?: boolean;
+  /**
+   * Capture has finished (verification, the code step, the result): the camera is released and the flashlight
+   * switched off, while the screen stays as it is behind the next step. Back to capture → the camera reopens.
+   */
+  suspended?: boolean;
   /** Views already captured in this scan (kept by the parent across camera remounts): never captured twice. */
   memory?: React.MutableRefObject<AutoMemory>;
   /** An AI service problem reported outside the camera (verification attempt, or the status check before scanning). */
@@ -122,13 +127,26 @@ export function CameraCapture(props: {
   const cam = cameraSession(dbg);
   const camera: CameraSnapshot = useSyncExternalStore(cam.subscribe, () => cam.snapshot, () => cam.snapshot);
   const cameraReady = camera.state === "ready";
+  const suspended = props.suspended === true;
+  // Latest torch state and track, for switching the flashlight off when capture ends (cleanup can't read state).
+  const torchRef = useRef<{ on: boolean; track: MediaStreamTrack | null }>({ on: false, track: null });
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
   useEffect(() => {
+    if (suspended) return; // capture finished: nothing held (the cleanup below released it)
     dbg("scanner_mount");
     const release = cam.acquire();
     cam.reopen();
     void cam.start();
-    return () => { dbg("scanner_unmount"); release(); };
-  }, [cam]);
+    return () => {
+      dbg("scanner_unmount");
+      // Flashlight off first (the tracks are stopped one task later by the camera session as well).
+      const t = torchRef.current;
+      if (t.on && t.track) void applyTorch(t.track, false).catch(() => undefined);
+      torchRef.current = { on: false, track: t.track };
+      release();
+    };
+  }, [cam, suspended]);
   useEffect(() => {
     void cam.attach(videoRef.current);
   }, [cam, camera.stream]);
@@ -177,10 +195,17 @@ export function CameraCapture(props: {
     if (wantStart && cameraReady && scanId && auto.phase === "idle") dispatch({ type: "start" });
   }, [wantStart, cameraReady, scanId, auto.phase]);
 
+  useEffect(() => { torchRef.current = { on: torch.on, track: stream?.getVideoTracks()[0] ?? null }; }, [torch.on, stream]);
   async function toggleTorch() {
     const track = stream?.getVideoTracks()[0];
-    if (!track || !torch.supported) return;
+    if (!track || !torch.supported || suspended) return;
     const next = await applyTorch(track, !torch.on);
+    // Resolved after capture ended (or the scanner was left): never leave the light on.
+    if (!alive.current || torchRef.current.track !== track || suspendedRef.current) {
+      if (next.on) void applyTorch(track, false).catch(() => undefined);
+      return;
+    }
+    torchRef.current = { on: next.on, track };
     setTorch(next);
     if (!next.supported) {
       setFlashNote("Flashlight not available");
@@ -201,7 +226,8 @@ export function CameraCapture(props: {
   const step = next?.short ?? "Show the front of the product";
   const checkingText = started ? "Analysing packaging…" : "Checking product details…";
   // Until a real frame is on screen, the pill says what the camera is doing (never a scanning instruction).
-  const cameraText = CAMERA_TEXT[camera.state];
+  // Capture finished (camera released on purpose): no camera status — the pill keeps the scan's own state.
+  const cameraText = suspended ? undefined : CAMERA_TEXT[camera.state];
   const raw = flashNote ? { tone: "warn" as const, text: flashNote }
     : cameraText ? { tone: "neutral" as const, text: cameraText }
     : tipNote ? { tone: "neutral" as const, text: tipNote }
@@ -440,7 +466,7 @@ export function CameraCapture(props: {
     && (complete ? stallSeen < analysed : analysed >= 2 && stallSeen === 0);
 
   // ---------------------------------------------------------------- render
-  const problem = CAMERA_PROBLEM[camera.state] ?? null;
+  const problem = suspended ? null : CAMERA_PROBLEM[camera.state] ?? null;
   const unavailable = problem !== null;
   const canStart = (cameraReady || camera.state === "needs_gesture") && !starting;
   const frameState = auto.phase === "accepted" || auto.phase === "ready_to_verify" || auto.phase === "verifying" ? "accepted"

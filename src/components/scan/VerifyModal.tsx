@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, errorText } from "./api";
-import { BackIcon, BigCheckIcon } from "../Icons";
+import { BackIcon } from "../Icons";
 import styles from "./Modal.module.css";
 
 type Channel = "phone" | "email";
-type Step = "details" | "code" | "username" | "verified";
+type Step = "details" | "code" | "username";
 const RESEND_SECONDS = 30;
 
 /**
@@ -25,13 +25,16 @@ export function VerifyModal({ onRevealed }: { onRevealed: (scanId: string | null
   const [resendIn, setResendIn] = useState(0);
   const [scanId, setScanId] = useState<string | null>(null);
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
-
-  // PRD §6: reveal immediately after verification; the Figma "verified" card shows briefly.
-  useEffect(() => {
-    if (step !== "verified") return;
-    const t = setTimeout(() => onRevealed(scanId), 900);
-    return () => clearTimeout(t);
-  }, [step, scanId, onRevealed]);
+  // Phase 32: no "Reveal result" step. As soon as the code is verified (and the scan attached to the account), the
+  // result opens by itself; the button shows "Opening your result…" until it does. Once only.
+  const [opening, setOpening] = useState(false);
+  const opened = useRef(false);
+  const open = (id: string | null) => {
+    if (opened.current) return;
+    opened.current = true;
+    setOpening(true);
+    onRevealed(id);
+  };
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -65,7 +68,7 @@ export function VerifyModal({ onRevealed }: { onRevealed: (scanId: string | null
       if (r.needsUsername) {
         setError(r.usernameError === "username_taken" ? "That username is taken. Choose another." : "Choose a different username.");
         setStep("username");
-      } else setStep("verified");
+      } else open(r.scanId);
     } catch (err) {
       const invalid = err instanceof ApiError && (err.code === "invalid_code" || err.code === "expired");
       setCodeError(invalid);
@@ -81,7 +84,7 @@ export function VerifyModal({ onRevealed }: { onRevealed: (scanId: string | null
     setBusy(true);
     try {
       await api.setUsername(username);
-      setStep("verified");
+      open(scanId);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -173,8 +176,8 @@ export function VerifyModal({ onRevealed }: { onRevealed: (scanId: string | null
               Didn&rsquo;t receive the code? {resendIn > 0 ? <>Click to resend in {resendIn}s. </> : null}
               <button onClick={() => send()} disabled={resendIn > 0 || busy}>Resend code</button>
             </p>
-            <button className={styles.primary} onClick={() => verify(digits.join(""))} disabled={busy || digits.some((x) => !x)} data-testid="verify-code">
-              {busy ? "Verifying…" : "Verify"} <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} />
+            <button className={styles.primary} onClick={() => verify(digits.join(""))} disabled={busy || opening || digits.some((x) => !x)} data-testid="verify-code" aria-busy={opening || undefined}>
+              {opening ? "Opening your result…" : busy ? "Verifying…" : "Verify"} <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} />
             </button>
           </>
         )}
@@ -187,22 +190,10 @@ export function VerifyModal({ onRevealed }: { onRevealed: (scanId: string | null
               <input className={`${styles.input} ${styles.inputError}`} value={username} onChange={(e) => setUsername(e.target.value.trim())} maxLength={30} data-testid="username-retry" />
             </label>
             {error && <p className={styles.error} role="alert">{error}</p>}
-            <button className={styles.primary} type="submit" disabled={busy}>Continue <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} /></button>
+            <button className={styles.primary} type="submit" disabled={busy || opening} aria-busy={opening || undefined}>{opening ? "Opening your result…" : "Continue"} <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} /></button>
           </form>
         )}
 
-        {step === "verified" && (
-          <>
-            <div className={styles.center}><BigCheckIcon /></div>
-            <div>
-              <h2 id="verify-title" className={styles.title}>{channel === "phone" ? "Phone" : "Email"} verified!</h2>
-              <p className={styles.sub} style={{ marginTop: 6 }}>You&rsquo;re all set. Your scan has been saved to your account.</p>
-            </div>
-            <button className={styles.primary} onClick={() => onRevealed(scanId)} data-testid="reveal-result">
-              Reveal result <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} />
-            </button>
-          </>
-        )}
       </div>
     </div>
   );

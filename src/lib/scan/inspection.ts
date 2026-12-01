@@ -366,6 +366,12 @@ export function inspect(input: InspectionInput): InspectionState {
     const options: string[] = [];
     // 1. A detail we can see but not read: fix THAT (closer, glare, angle…).
     if (reason && id !== "another_side" && id !== "back") options.push(RECOVERY[reason](target, noun));
+    // 1b. A detail not seen at all yet (barcode, manufacturer, batch/expiry): ask for it plainly, with where it usually
+    //     is, BEFORE any generic movement the model suggested — otherwise a live model's "show the back" / "show
+    //     another side" always replaced the contextual request (observed on device, Phase 32). Once it has been asked
+    //     without result, the suggestion and the area search follow as before.
+    const spatialAsk = (id === "barcode" || id === "manufacturer" || id === "batch_expiry") && !reason ? ASK[id] : undefined;
+    if (spatialAsk) options.push(spatialAsk);
     // 2. The model's suggested movement, if it is for this objective and makes physical sense here.
     const s = latest?.suggestion;
     if (s && s.action !== "none" && actionFits(s.action, input.packagingType) && (s.target === "any" || s.target === id || s.target === detail)

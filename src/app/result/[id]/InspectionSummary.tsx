@@ -6,15 +6,17 @@ import styles from "./result.module.css";
  * Only the categories relevant to this product (the inspection decides), neutral styling for anything unavailable:
  * a missing or unreadable detail is a limitation of the inspection, never a finding against the product.
  */
-export function InspectionSummary({ inspection, title = "Product inspection summary", note }: {
+export function InspectionSummary({ inspection, title = "Product inspection summary", note, hideTitle = false }: {
   inspection: { summary: { detail: string; label: string; state: string; stateLabel: string }[]; limitations: { code: string; text: string }[] };
   title?: string;
   note?: string;
+  /** The page's own status already introduces it (Product not found): no visible heading, still a labelled region. */
+  hideTitle?: boolean;
 }) {
   if (inspection.summary.length === 0) return null;
   return (
-    <section className={styles.stack24} aria-labelledby="inspection-title" data-testid="inspection-summary">
-      <h2 id="inspection-title" className={styles.h2}>{title}</h2>
+    <section className={hideTitle ? `${styles.stack24} ${styles.summaryFull}` : styles.stack24} {...(hideTitle ? { "aria-label": title } : { "aria-labelledby": "inspection-title" })} data-testid="inspection-summary">
+      {!hideTitle && <h2 id="inspection-title" className={styles.h2}>{title}</h2>}
       {note && <p className={styles.para} data-testid="inspection-note">{note}</p>}
       <div className={styles.summary}>
         <ul className={styles.list}>

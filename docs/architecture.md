@@ -319,3 +319,22 @@ server's inspection (`src/lib/scan/inspection.ts`, pure and shared) decides what
   followed through `/status` (bounded) instead of showing an error; if the verified person's scan can't be claimed
   (pre-auth cookie missing / expired) they get a specific explanation instead of a 404. Unmapped error codes no
   longer show a bare "Something went wrong".
+
+## Production experience (2026-12-01, Phase 32)
+- **Database round trips** (`src/lib/server/db.ts`): postgres.js, with `prepare: false` (required by the Supabase
+  transaction pooler), sends any query with a plain string parameter only after a separate "describe" round trip, so
+  such queries could never be pipelined. Transactions now send plain strings with the `unknown` type (705) — resolved
+  by Postgres exactly as an unspecified type — and queue the role switch (and user claims) with `.execute()` before
+  the caller's queries, so independent queries issued together share one round trip. Queries are lazy in postgres.js:
+  the explicit `.execute()` is what guarantees the role/claims run first (regression test `tests/server/db-ordering`).
+- `progress()` issues its ten independent reads together; a photo's evidence rows are written together; the photo
+  upload to storage runs alongside the AI request; analysis stage updates are queued (ordered, settled before the
+  answer and before any reset) instead of blocking the pipeline; the result page reads result, flags and account
+  email together.
+- **Verification → result**: no "Reveal result" step. A verified code (and username, if needed) opens the result at
+  once ("Opening your result…" on the same sheet); signed-in scans go straight from the checks to the result. One
+  navigation (`openResult`), one analysis. After the server has finished, the remaining progress checkmarks replay at
+  120 ms each (was 380 ms each + 900 ms); nothing is shown as done before the server says so.
+- **Camera after capture**: when verification starts, the scanner is `suspended` — flashlight off, camera released
+  (stream stopped by the shared camera session, which also switches a lit torch off before stopping a track); it
+  reopens only if the person returns to capture. A torch request that resolves after capture ended is reversed.

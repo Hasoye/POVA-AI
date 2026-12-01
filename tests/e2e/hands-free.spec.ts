@@ -46,6 +46,9 @@ test("hands-free: one tap → front and back captured automatically → verifica
   const track = await page.evaluate(() => ((document.querySelector("video") as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]?.id);
 
   await page.getByTestId("scanner-start").click(); // the only tap
+  // The same camera stream across captures (it stays open while capturing)…
+  await expect(page.getByTestId("camera-guidance")).toHaveText("Show the back of the product", { timeout: 30_000 });
+  expect(await page.evaluate(() => ((document.querySelector("video") as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]?.id)).toBe(track);
   await expect(page.getByTestId("analysis-modal")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("verify-modal")).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1000);
@@ -59,6 +62,7 @@ test("hands-free: one tap → front and back captured automatically → verifica
   expect(log).toContain("Reviewing collected details…");
   expect(log.indexOf("Photo captured")).toBeLessThan(log.indexOf("Reviewing collected details…"));
   expect(log.some((t) => /\bof \d+\b|sides/.test(t)), "no fixed side count").toBe(false);
-  expect(await page.evaluate(() => ((document.querySelector("video") as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]?.id)).toBe(track);
+  // …and released once capture is over (Phase 32: no camera — or flashlight — left on during verification).
+  expect(await page.evaluate(() => (document.querySelector("video") as HTMLVideoElement).srcObject)).toBeNull();
   await expect(page.getByTestId("manual-capture")).toHaveCount(0); // capture stopped once enough evidence existed
 });
