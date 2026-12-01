@@ -257,3 +257,16 @@ a.metric:hover { border-color: var(--purple-200); }
 .state_conflict { color: var(--red, #c0392b); font-weight: 600; }
 .state_uncertain, .state_unreadable { color: var(--amber); }
 .state_missing { color: var(--muted); }
+
+/* Phase 33 — "Correct the product details": fields pre-filled from the stored photo reading (not saved yet). */
+.corrected { font-size: 12px; font-weight: 500; color: #6d28d9; }
+.correctedNote { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f3edff; color: #4c1d95; font-size: 13px; line-height: 1.45; }
+.input[data-corrected] { border-color: #8b5cf6; background: #faf7ff; }
+
+/* Phase 33 — drag and drop onto photo slots (purple while a file is dragged over). */
+.dropHint { font-size: 12px; color: var(--muted); }
+.slot[data-drag-over] { border-style: dashed; border-color: var(--purple); background: #f5f0ff; box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.12); }
+.slot[data-drag-over] .dropHint { color: var(--purple); font-weight: 500; }
+
+/* Phase 33 — admin buttons react immediately while their action runs (PendingButton / SubmitButton). */
+.shell button[aria-busy="true"] { cursor: progress; opacity: 0.72; }

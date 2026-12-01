@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { PendingButton } from "@/app/admin/PendingButton";
 import type { ReactNode } from "react";
 import { requireStaff } from "@/lib/server/admin";
 import { adminSignOut } from "../actions";
 import { AdminNav, type NavItem } from "../AdminNav";
+import { DropGuard } from "../DropGuard";
 import styles from "../admin.module.css";
 
 export const metadata: Metadata = { title: "P.O.V.A admin", robots: { index: false, follow: false } };
@@ -32,10 +34,11 @@ export default async function StaffLayout({ children }: { children: ReactNode })
         <AdminNav primary={primary} system={system} />
         <div className={styles.who}>
           <span data-testid="admin-who"><span className={styles.whoName}>{staff.email}</span><span className={styles.whoRole}>{staff.isAdmin ? "Admin" : "Reviewer"}</span></span>
-          <form action={adminSignOut}><button className={styles.btnGhost}>Sign out</button></form>
+          <form action={adminSignOut}><PendingButton className={styles.btnGhost}>Sign out</PendingButton></form>
         </div>
       </aside>
       <main className={styles.main} id="admin-main">{children}</main>
+      <DropGuard />
     </div>
   );
 }

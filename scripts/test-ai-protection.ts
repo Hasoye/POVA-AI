@@ -357,6 +357,24 @@ async function main() {
     const [{ n } = { n: -1 }] = await db<{ n: number }[]>`select coalesce(sum(hits), 0)::int as n from public.rate_limits where bucket = 'ai:admin'`;
     await db.end();
     check(n === 2, `admin usage is observable separately (ai:admin = ${n})`);
+    // Phase 33: with the admin daily limit reached, a reference awaiting approval says so up front and offers the
+    // explicit manual comparison (no check button that would only be refused). Nothing is sent.
+    const db2 = postgres(DB_URL, { max: 1 });
+    const [pv] = await db2<{ pv: string; variant: string; source: string }[]>`
+      select r.packaging_version_id as pv, v.variant_id as variant, r.source_id as source from public.genuine_references r
+      join public.packaging_versions v on v.id = r.packaging_version_id where v.state = 'current' order by r.created_at limit 1`;
+    let pageOk = false;
+    if (pv) {
+      await db2`insert into public.genuine_references (packaging_version_id, source_id, status) values (${pv.pv}, ${pv.source}, 'pending')`;
+      const before = calls.extract;
+      const html = await (await fetch(`${APP}/admin/variants/${pv.variant}`, { headers: { cookie: admin.cookie, "x-forwarded-for": admin.ip } })).text();
+      // (This reference has no photos yet, so verifying itself stays blocked by the completeness guard — the
+      // manual confirmation is covered by the unit and end-to-end tests.)
+      pageOk = html.includes("AI check unavailable. You can review the details manually.") && !html.includes('data-testid="consistency-run"') && calls.extract === before;
+      if (!pageOk) console.log(`    (page: ${html.length} bytes, message=${html.includes("AI check unavailable")}, run=${html.includes("consistency-run")}, consistency=${html.includes('data-testid="consistency"')})`);
+    }
+    await db2.end();
+    check(pageOk, "admin AI limit reached → 'AI check unavailable. You can review the details manually.', no check button, no request sent");
   }, { AI_BUDGET_ADMIN_PER_DAY: "2" });
 
   await stopApp();

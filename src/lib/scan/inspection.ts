@@ -361,7 +361,10 @@ export function inspect(input: InspectionInput): InspectionState {
   if (currentObj) {
     const id = currentObj.id;
     const detail = id.startsWith("detail:") ? (id.slice(7) as Detail) : id === "front" ? "product_identity" : (id as Detail);
-    const reason = unclear.get(detail);
+    // "Visible but unreadable" guidance (closer, glare…) only while the person is holding that view — i.e. when the
+    // LATEST photo showed it so. An older sighting no longer replaces the contextual request (Phase 33: on device a
+    // stale sighting kept "Show manufacturer details (usually on the back)" from ever appearing).
+    const reason = latest?.unclear?.find((u) => u.detail === detail)?.reason;
     const target = id === "back" ? TARGET.back : id === "front" ? (confirmedSurfaces.has("front") ? TARGET.product_identity : TARGET.front) : TARGET[detail] ?? "label";
     const options: string[] = [];
     // 1. A detail we can see but not read: fix THAT (closer, glare, angle…).
@@ -419,26 +422,24 @@ export function inspect(input: InspectionInput): InspectionState {
 
   // Limitations that materially limit the assessment (required details not established; faces not inspected).
   const limitations: Limitation[] = [];
-  const say = (code: string, text: string) => limitations.push({ code, text });
-  const describe = (d: EvidenceItem, name: string, plural = false) => {
+  // Short, exact wording per condition (limitationText) — every distinct condition keeps its own text.
+  const say = (code: string) => limitations.push({ code, text: limitationText(code) ?? code });
+  const describe = (d: EvidenceItem) => {
     const st = evidence[d];
     if (st === "captured" || st === "not_applicable" || st === "unknown") return;
     // Skipped by the person: they couldn't find it. Not "not printed" — that is never claimed without evidence.
-    if (st === "not_detected" && skipped.has(objectiveFor(d))) say(`${d}_not_found`, `The ${name} couldn't be found during the scan.`);
-    else if (st === "absent" || st === "not_detected") say(`${d}_${st}`, `No ${name} ${st === "absent" ? (plural ? "are printed on the packaging" : "is printed on the packaging") : "was detected during inspection"}.`);
-    else say(`${d}_${st}`, `The ${name} could not be read clearly.`);
+    if (st === "not_detected" && skipped.has(objectiveFor(d))) say(`${d}_not_found`);
+    else say(`${d}_${st}`);
   };
   if (complete) {
-    if (evidence.product_identity !== "captured") say("identity_unclear", "The product name could not be read clearly.");
+    if (evidence.product_identity !== "captured") say("identity_unclear");
     for (const d of input.required) {
-      if (d === "barcode") describe("barcode", "barcode");
-      if (d === "manufacturer") describe("manufacturer", "manufacturer details", true);
-      if (d === "batch_expiry") describe("batch_expiry", "batch number or expiry date");
+      if (d === "barcode" || d === "manufacturer" || d === "batch_expiry") describe(d);
     }
     const faces = objectives.filter((o) => (o.id === "back" || o.id === "another_side") && o.state !== "satisfied");
-    if (faces.length) say("surfaces_incomplete", "Only part of the packaging could be inspected.");
+    if (faces.length) say("surfaces_incomplete");
     if (input.budgetLeft !== null && input.budgetLeft !== undefined && input.budgetLeft <= 0 && objectives.some((o) => o.state === "exhausted" && o.attempts < o.limit)) {
-      say("inspection_limit", "The inspection finished before every detail could be checked.");
+      say("inspection_limit");
     }
   }
 
@@ -448,6 +449,33 @@ export function inspect(input: InspectionInput): InspectionState {
     evidence, summary, limitations, analysed, noEvidence,
     skippable: objectives.filter((o) => o.state === "pursuing" && SKIPPABLE.includes(o.id) && o.id === currentObj?.id).map((o) => o.id)
   };
+}
+
+/**
+ * Assessment limitation wording (Phase 33: one short line each). The meaning of each code is kept exactly:
+ *   absent = confirmed not on the packaging · not_detected = looked for, not seen · not_found = the person couldn't
+ *   find it · unreadable = seen, not readable · partial = only partly visible.
+ * Also used to show limitations stored with older results in the same short form (by code).
+ */
+const LIMIT_NAME: Record<string, string> = { barcode: "barcode", manufacturer: "manufacturer details", batch_expiry: "batch number or expiry date" };
+export function limitationText(code: string): string | null {
+  const fixed: Record<string, string> = {
+    identity_unclear: "Product name unclear.",
+    surfaces_incomplete: "Packaging partially inspected.",
+    inspection_limit: "Inspection incomplete."
+  };
+  if (fixed[code]) return fixed[code];
+  const m = /^(barcode|manufacturer|batch_expiry)_(absent|not_detected|not_found|unreadable|partial)$/.exec(code);
+  if (!m) return null;
+  const name = LIMIT_NAME[m[1] as string] as string;
+  const Name = name[0]?.toUpperCase() + name.slice(1);
+  switch (m[2]) {
+    case "absent": return `No ${name} on the packaging.`;
+    case "not_detected": return `No ${name} detected.`;
+    case "not_found": return `${Name} not found during the scan.`;
+    case "unreadable": return `${Name} unclear.`;
+    default: return `${Name} only partly visible.`;
+  }
 }
 
 /** Which objective pursues a detail. */

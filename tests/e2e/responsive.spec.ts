@@ -23,7 +23,7 @@ for (const s of SIZES) {
     await page.screenshot({ path: `test-results/screens/${s.name}-scan.png`, fullPage: true });
     if (s.width >= 768) {
       await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "product.jpg"));
-      await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeVisible();
+      await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeAttached();
       await expect(page.getByTestId("view-card")).toHaveCount(1);
       await expect(page.getByTestId("next-action")).toBeVisible();
       await noHorizontalOverflow(page);

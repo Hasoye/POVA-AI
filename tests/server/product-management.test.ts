@@ -17,12 +17,12 @@ describe("Edit product", () => {
   it("the product page offers Edit product (admin) which opens the edit form", () => {
     expect(page).toMatch(/\{staff\.isAdmin && !editing && <Link href=\{`\$\{back\}\?edit=1`\} className=\{styles\.btn\} data-testid="edit-product">Edit product<\/Link>\}/);
     expect(page).toMatch(/const editing = staff\.isAdmin && sp\.edit === "1";/);
-    expect(page).toMatch(/\{editing && <EditProduct variantId=\{id\} v=\{v\} r=\{currentRefs\[0\]\} \/>\}/);
+    expect(page).toMatch(/\{editing && <EditProduct variantId=\{id\} v=\{v\} r=\{currentRefs\[0\]\} fix=\{fix\} \/>\}/);
   });
   it("product fields are prefilled with the current values", () => {
-    expect(page).toMatch(/<ProductNameFields defaultName=\{`\$\{v\.brand\} \$\{v\.product\} \$\{v\.net_content\}`\} defaultBrand=\{v\.brand\} defaultSize=\{v\.net_content\} \/>/);
+    expect(page).toMatch(/<ProductNameFields defaultName=\{val\("productName", `\$\{v\.brand\} \$\{v\.product\} \$\{v\.net_content\}`\)\} defaultBrand=\{val\("brand", v\.brand\)\} defaultSize=\{val\("size", v\.net_content\)\}/);
     expect(page).toMatch(/name="category"[^>]*defaultValue=\{v\.category\}/);
-    expect(page).toMatch(/name="manufacturer"[^>]*defaultValue=\{v\.manufacturer\}/);
+    expect(page).toMatch(/name="manufacturer"[^>]*defaultValue=\{val\("manufacturer", v\.manufacturer\)\}/);
     expect(page).toMatch(/name="market"[^>]*defaultValue=\{v\.region \?\? ""\}/);
   });
   it("reference fields are prefilled, current photos are shown and kept, and Front/Back aren't re-required when present", () => {

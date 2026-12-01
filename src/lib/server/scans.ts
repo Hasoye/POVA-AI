@@ -2,7 +2,8 @@ import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { confirmsSurface, scanProgress, verificationEligibility, viewLabel, viewOf, type BarcodeNeed, type NextView, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type ScanProgress, type StructureConfidence, type Surface, type SurfaceObservation, type ViewKind } from "@/lib/scan/evidence";
 import { initialStages, STAGE_NOTES, viewsNote, type StageKey, type StageState } from "@/lib/scan/stages";
-import { attemptOutcome, IDLE_ATTEMPT_MS, type FrameDetails, type InspectionAttempt } from "@/lib/scan/inspection";
+import { attemptOutcome, IDLE_ATTEMPT_MS, type FrameDetails, type InspectionAttempt, type UnclearReason } from "@/lib/scan/inspection";
+import { viewDetails, type ViewDetail } from "@/lib/scan/view-details";
 import { scanImagePath, validateImageUpload } from "@/lib/security/upload";
 import type { ParsedAi } from "@/lib/verification/ai-output";
 import { verify } from "@/lib/verification/engine";
@@ -134,10 +135,14 @@ export interface ViewDto {
   request: CaptureRequest | null;
   /** Surfaces this photo was confirmed to show (observed by the frame analysis). */
   surfaces: Surface[];
+  /** What this photo showed, with the values read from it (view-details.ts) — never inferred from other photos. */
+  details: ViewDetail[];
 }
 
 export interface ProgressDto extends ScanProgress {
   productName: string | null;
+  /** The packaging structure as observed so far (null until seen) — which optional views make sense for it. */
+  packagingType: PackagingType | null;
   imageCount: number;
   /**
    * The photo just submitted. An HTTP 200 only means it was received: `usable` = it passed the quality checks,
@@ -409,7 +414,7 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
   return asService(async (tx) => {
     // Independent reads, issued together (postgres.js pipelines them on the transaction's connection): one round trip
     // to the database instead of one per query. Same queries, same results.
-    const [[scan], images, evidence, seen, details, attemptRows, ident, packaging, visual, budgetLeft] = await Promise.all([
+    const [[scan], images, evidence, seen, details, attemptRows, ident, packaging, visual, budgetLeft, observedRows, barcodeRows] = await Promise.all([
       tx<{ packaging_type: PackagingType | null }[]>`select packaging_type from public.scans where id = ${scanId}`,
       tx<{ id: string; quality_issues: string[]; requested_view: CaptureRequest | null }[]>`
         select id, quality_issues, requested_view from public.scan_images where scan_id = ${scanId} order by created_at`,
@@ -424,7 +429,12 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
       barcodeIdentity(tx, scanId),
       packagingObservations(tx, scanId),
       visualIdentity(tx, scanId),
-      frameBudgetLeft(tx, scanId)
+      frameBudgetLeft(tx, scanId),
+      // Per-photo values for the guided upload cards (already stored with each photo; no AI request).
+      tx<{ image_id: string; feature_key: string; value: unknown }[]>`
+        select image_id, feature_key, value from public.extracted_features where scan_id = ${scanId} and image_id is not null
+        and feature_key in ('observed_brand', 'observed_product_name', 'observed_net_content', 'observed_variant', 'observed_manufacturer')`,
+      tx<{ image_id: string; value: string }[]>`select image_id, value from public.barcode_results where scan_id = ${scanId} and image_id is not null`
     ]);
     const attempts = attemptRows.map((r) => r.value);
     const frames: FrameEvidence[] = images.map((i) => ({
@@ -452,10 +462,14 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
       const usable = f.issues.length === 0;
       const observed = usable ? f.surfaces ?? [] : [];
       const view = viewOf(usable ? f.found : [], null, observed); // what it shows — never what was asked for
+      const obs: Record<string, string> = {};
+      for (const r of observedRows) if (r.image_id === f.frameId && typeof r.value === "string") obs[r.feature_key.slice("observed_".length)] = r.value;
+      const shown = usable ? viewDetails({ found: f.found, observed: obs, barcode: barcodeRows.find((b) => b.image_id === f.frameId)?.value ?? null,
+        extras: f.extras ?? [], unclear: (f.unclear ?? []) as { detail: string; reason: UnclearReason }[] }) : [];
       return { id: f.frameId, view, label: viewLabel(view, type), usable, issues: f.issues, found: usable ? f.found : [], request,
-        surfaces: observed.filter(confirmsSurface).map((o) => o.surface) };
+        surfaces: observed.filter(confirmsSurface).map((o) => o.surface), details: shown };
     });
-    return { ...p, productName: ident.productName, imageCount: images.length, lastImage, images: views };
+    return { ...p, productName: ident.productName, packagingType: type, imageCount: images.length, lastImage, images: views };
   });
 }
 

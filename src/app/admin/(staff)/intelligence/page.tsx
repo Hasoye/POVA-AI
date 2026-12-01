@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { UUID_RE } from "@/lib/server/http";
@@ -205,8 +206,8 @@ function AnomalyRow({ c, threshold, active }: { c: Cluster; threshold: number; a
 function ClusterActions({ id }: { id: string }) {
   return (
     <>
-      <form action={resolveCluster}><input type="hidden" name="id" value={id} /><input type="hidden" name="action" value="promote" /><button className={styles.btnGhost} data-testid="anomaly-promote">Promote to pattern</button></form>
-      <form action={resolveCluster}><input type="hidden" name="id" value={id} /><input type="hidden" name="action" value="dismiss" /><button className={styles.btnGhost} data-testid="anomaly-dismiss">Dismiss</button></form>
+      <form action={resolveCluster}><input type="hidden" name="id" value={id} /><input type="hidden" name="action" value="promote" /><PendingButton className={styles.btnGhost} data-testid="anomaly-promote">Promote to pattern</PendingButton></form>
+      <form action={resolveCluster}><input type="hidden" name="id" value={id} /><input type="hidden" name="action" value="dismiss" /><PendingButton className={styles.btnGhost} data-testid="anomaly-dismiss">Dismiss</PendingButton></form>
     </>
   );
 }
@@ -279,7 +280,7 @@ function PatternDetail({ p, meaning, detail }: { p: Pattern; meaning: string; de
             {NEXT_STATUSES.map((s) => <option key={s} value={s}>{status(PATTERN_STATUS, s).label}</option>)}
           </select>
           <input name="note" className={styles.input} placeholder="Evidence or reason (recorded)" aria-label="Evidence or reason" />
-          <button className={styles.btnGhost} data-testid="pattern-status">Update status</button>
+          <PendingButton className={styles.btnGhost} data-testid="pattern-status">Update status</PendingButton>
         </form>
       )}
     </div>

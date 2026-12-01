@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { relativeDay, requestCoverage } from "@/lib/admin/presentation";
@@ -48,9 +49,9 @@ export default async function Requests({ searchParams }: { searchParams: SP }) {
                       : <Link href={href} className={styles.btnGhost}>{cta}</Link>}
                     <span className={styles.inline}>
                       <form action={setRequestGroupStatus}><input type="hidden" name="key" value={g.key} /><input type="hidden" name="status" value="actioned" />
-                        <button className={styles.btnLink} data-testid="request-done">Done</button></form>
+                        <PendingButton className={styles.btnLink} data-testid="request-done">Done</PendingButton></form>
                       <form action={setRequestGroupStatus}><input type="hidden" name="key" value={g.key} /><input type="hidden" name="status" value="dismissed" />
-                        <button className={styles.btnLink} data-testid="request-dismiss">Dismiss</button></form>
+                        <PendingButton className={styles.btnLink} data-testid="request-dismiss">Dismiss</PendingButton></form>
                     </span>
                   </div>
                 </li>

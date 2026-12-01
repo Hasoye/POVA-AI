@@ -1,4 +1,5 @@
 import { CheckIcon, InfoIcon } from "@/components/Icons";
+import { limitationText } from "@/lib/scan/inspection";
 import styles from "./result.module.css";
 
 /**
@@ -31,7 +32,8 @@ export function InspectionSummary({ inspection, title = "Product inspection summ
           <div className={styles.group} data-testid="inspection-limitations">
             <h3 className={styles.groupTitle}>Assessment limitations</h3>
             <ul className={`${styles.list} ${styles.listMuted}`}>
-              {inspection.limitations.map((l) => <li key={l.code}><InfoIcon size={16} color="#6e6a6a" /><span>{l.text}</span></li>)}
+              {/* Short form by code (also for results stored before it); unknown codes keep their stored text. */}
+              {inspection.limitations.map((l) => <li key={l.code} data-code={l.code}><InfoIcon size={16} color="#6e6a6a" /><span>{limitationText(l.code) ?? l.text}</span></li>)}
             </ul>
           </div>
         )}

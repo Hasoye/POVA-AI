@@ -98,3 +98,38 @@ export function compareReference(reg: RegisteredProduct, obs: Suggestions): Cons
   const readable = items.some((i) => i.state === "consistent" || i.state === "conflict" || i.state === "uncertain");
   return { items, blocked, summary: blocked ? "conflicts" : !readable ? "nothing_readable" : items.some((i) => i.state === "uncertain") ? "needs_attention" : "consistent" };
 }
+
+/**
+ * "Correct the product details" (Phase 33): the edit-form values the stored photo reading supports, for the details
+ * that clearly DIFFER from the record (state "conflict" — read clearly, not merely uncertain or unreadable). Details
+ * that match, or that the photos don't clearly show, are left as they are. Pure: no AI request, nothing saved — the
+ * form is only pre-filled and the administrator reviews and saves it. Barcodes have no field in the edit form: a
+ * barcode conflict is reported, never applied.
+ */
+export type CorrectableField = "productName" | "brand" | "size" | "variantName" | "manufacturer";
+export interface Correction { field: CorrectableField; label: string; value: string; was: string | null }
+export function photoCorrections(reg: RegisteredProduct, report: ConsistencyReport): Correction[] {
+  const out: Correction[] = [];
+  const get = (k: ConsistencyItem["key"]) => report.items.find((i) => i.key === k && i.state === "conflict" && !!i.observed?.trim());
+  const brand = get("brand")?.observed?.trim() ?? reg.brand;
+  const size = get("size")?.observed?.trim() ?? reg.netContent;
+  const b = get("brand");
+  if (b) out.push({ field: "brand", label: "Brand", value: brand, was: reg.brand });
+  const s = get("size");
+  if (s) out.push({ field: "size", label: "Size", value: size, was: reg.netContent });
+  const p = get("product");
+  // The form's product name is the full printed name (brand + name + size); keep the parts the photo name lacks.
+  const current = `${reg.brand} ${reg.productName} ${reg.netContent}`;
+  if (p || b || s) {
+    let name = (p?.observed ?? reg.productName).trim();
+    if (!words(name).some((w) => words(brand).includes(w))) name = `${brand} ${name}`;
+    if (!quantity(name)) name = `${name} ${size}`;
+    name = name.replace(/\s+/g, " ").trim();
+    if (name !== current) out.push({ field: "productName", label: "Product name", value: name, was: current });
+  }
+  const v = get("variant");
+  if (v?.observed) out.push({ field: "variantName", label: "Variant / flavour", value: v.observed.trim(), was: reg.variantName === "Standard" ? null : reg.variantName });
+  const m = get("manufacturer");
+  if (m?.observed) out.push({ field: "manufacturer", label: "Manufacturer", value: m.observed.trim(), was: reg.manufacturer });
+  return out;
+}

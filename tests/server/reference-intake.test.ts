@@ -193,10 +193,13 @@ vi.mock("@/lib/server/reference-ai", () => ({
           ? { blocked: true, summary: "conflicts", items: [{ key: "size", label: "Size", state: "conflict", material: true, note: "The photos show 1 kg, the product is registered as 700 g." }] }
           : { blocked: false, summary: "consistent", items: [] } },
   checkReference: async () => ({ ok: true, reused: false }),
-  photoFingerprint: () => "f", referencePhotos: async () => [], saveCheck: async () => undefined, verifyReading: () => null
+  photoFingerprint: () => "f", referencePhotos: async () => [], currentFingerprint: async () => "f", saveCheck: async () => undefined, verifyReading: () => null
 }));
 const aiState: { state: string } = { state: "available" };
-vi.mock("@/lib/server/ai-guard", () => ({ aiServiceStatus: async () => ({ state: aiState.state, diag: null, retryAfterSeconds: null }) }));
+vi.mock("@/lib/server/ai-guard", () => ({
+  aiServiceStatus: async () => ({ state: aiState.state, diag: null, retryAfterSeconds: null }),
+  adminAiStatus: async () => ({ state: aiState.state, diag: null })
+}));
 const envExtra: { CRON_SECRET?: string } = {};
 vi.mock("@/lib/server/env", () => ({ serverEnv: () => ({ SESSION_SECRET: SECRET, STORAGE_PROVIDER: "local", ...envExtra }) }));
 // In-memory private storage: write-once like the real providers.
@@ -1229,20 +1232,37 @@ describe("verifying a reference requires a photo check without material conflict
   });
   it("never checked, or photos changed since → refused (no silent approval)", async () => {
     photoCheck.state = "none";
-    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("Check the photos against the product details before verifying.");
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("Check the photos against the product details, or confirm you compared every detail yourself.");
     photoCheck.state = "stale";
     expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("The photos changed since they were checked.");
     expect(verified()).toBe(false);
   });
-  it("a manual comparison is accepted ONLY while the AI service is unavailable, and is recorded", async () => {
-    photoCheck.state = "none";
+  it("without a current AI reading, an explicitly confirmed manual comparison is accepted (AI limited, unavailable or simply not run) and recorded as manual", async () => {
+    for (const state of ["limited", "unavailable", "paused", "available"]) {
+      queries.length = 0;
+      photoCheck.state = state === "paused" ? "stale" : "none";
+      aiState.state = state;
+      const fd = form(); fd.set("manualCheck", "confirmed");
+      expect(await outcome((await import("@/app/admin/actions")).reviewReference(fd)), state).toContain("ok=");
+      const rec = queries.find((q) => /'manual_consistency_check'/.test(q.sql));
+      expect(rec, state).toBeTruthy();
+      // The record says what happened: a manual comparison, no AI check used, and the AI state at the time.
+      const json = JSON.stringify(rec?.values ?? []);
+      expect(json).toContain('"method":"manual"');
+      expect(json).toContain(`"aiService":"${state}"`);
+      expect(json).toContain(`"aiCheck":"${state === "paused" ? "stale" : "none"}"`);
+      expect(queries.some((q) => /'consistency_check'/.test(q.sql))).toBe(false); // never records an AI check
+      expect(verified(), state).toBe(true);
+    }
+  });
+  it("without confirmation nothing is verified, and a current conflicting reading still blocks even when confirmed", async () => {
+    photoCheck.state = "none"; aiState.state = "limited";
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(form())))).toContain("confirm you compared every detail yourself");
+    expect(verified()).toBe(false);
+    photoCheck.state = "blocked";
     const fd = form(); fd.set("manualCheck", "confirmed");
-    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(fd)))).toContain("Check the photos"); // AI available: run the check
-    aiState.state = "unavailable";
-    const fd2 = form(); fd2.set("manualCheck", "confirmed");
-    expect(await outcome((await import("@/app/admin/actions")).reviewReference(fd2))).toContain("ok=");
-    expect(queries.some((q) => /'manual_consistency_check'/.test(q.sql))).toBe(true);
-    expect(verified()).toBe(true);
+    expect(decodeURIComponent(await outcome((await import("@/app/admin/actions")).reviewReference(fd)))).toContain("These photos don't match the product details.");
+    expect(verified()).toBe(false);
   });
   it("consistent photos → verification stays a deliberate human action (the check itself never changes status)", async () => {
     expect(await outcome((await import("@/app/admin/actions")).reviewReference(form()))).toContain("ok=");

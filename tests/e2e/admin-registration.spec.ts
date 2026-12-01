@@ -78,7 +78,9 @@ test("AI-assisted Add product: suggestions fill empty fields only, typed values 
   await expect(page.getByTestId("flash-ok")).toContainText("Product updated");
   const ref2 = page.getByTestId("current-reference").getByTestId("reference-row").first();
   await expect(ref2.getByTestId("consistency")).toHaveAttribute("data-state", "stale");
-  await expect(ref2.getByTestId("ref-verify")).toHaveCount(0);
+  // Phase 33: no current reading → verifying is still possible, but only with the explicit manual confirmation.
+  await expect(ref2.getByTestId("verify-needs-check")).toBeVisible();
+  await expect(ref2.getByTestId("ref-manual-check")).toHaveAttribute("required", "");
   await ref2.getByTestId("consistency-run").click();
   await expect(page.getByTestId("current-reference").getByTestId("reference-row").first().getByTestId("consistency")).toHaveAttribute("data-state", "nothing_readable");
   await expect(page.getByTestId("current-reference").getByTestId("reference-row").first().getByTestId("ref-verify")).toBeVisible();
@@ -98,4 +100,90 @@ test("dates: an impossible or unparseable date is refused with a clear message (
   await form.getByTestId("ref-expiry").fill("31/02/2028");
   await page.getByTestId("add-product-submit").click();
   await expect(page.getByTestId("flash-error")).toContainText("Enter the expiry date as printed, e.g. 08/2028");
+});
+
+test("Phase 33: 'Correct the product details' pre-fills the edit form from the stored reading (no AI request, nothing saved); manual approval", async ({ page }) => {
+  let extracts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /\/api\/admin\/extract$/.test(r.url())) extracts++; });
+  await adminLogin(page);
+  await page.goto("/admin/catalogue?add=1#add-product");
+  const form = page.getByTestId("add-product-form");
+  const typed = `Fixbrand Drink ${uniq()} 400 ml`;
+  await page.getByTestId("new-product").fill(typed);
+  await form.getByTestId("ref-photo-front").setInputFiles(FRONT);
+  await form.getByTestId("ref-photo-back").setInputFiles(BACK);
+  await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done");
+  await form.getByTestId("ai-read").click();
+  await expect(form.getByTestId("ai-results")).toBeVisible();
+  await form.getByTestId("ref-source-name").fill("Shop");
+  await form.getByTestId("ref-source-type").selectOption("internal_verified");
+  await page.getByTestId("add-product-submit").click();
+  await page.waitForURL(/\/admin\/variants\/[0-9a-f-]{36}/);
+  const ref = page.getByTestId("current-reference").getByTestId("reference-row").first();
+  await expect(ref.getByTestId("consistency")).toHaveAttribute("data-state", "conflicts");
+  expect(extracts).toBe(1);
+
+  await ref.getByTestId("consistency-fix").getByRole("link", { name: "Correct the product details" }).click();
+  await page.waitForURL(/edit=1&fix=/);
+  const edit = page.getByTestId("edit-form");
+  await expect(page.getByTestId("correction-note")).toContainText("nothing is saved yet");
+  // Wrong values replaced by what the photos clearly show, each marked; the full name follows; nothing else touched.
+  await expect(edit.getByTestId("new-brand")).toHaveValue("Demo Dairy");
+  await expect(edit.getByTestId("new-size")).toHaveValue("500 ml");
+  await expect(edit.getByTestId("corrected-brand")).toContainText("was Fixbrand");
+  await expect(edit.getByTestId("corrected-size")).toContainText("was 400 ml");
+  await expect(edit.getByTestId("new-product")).toHaveValue(/Demo Dairy .*500 ml/);
+  await expect(edit.getByTestId("edit-market")).toHaveValue("");
+  await page.screenshot({ path: "test-results/screens/admin-correct-details.png", fullPage: true });
+  expect(extracts).toBe(1); // the stored reading was reused — no new AI request
+  // Not saved until the administrator saves.
+  await page.goto(page.url().replace(/\?.*$/, ""));
+  await expect(page.locator("h1")).toContainText("Fixbrand");
+  await expect(page.getByTestId("current-reference").getByTestId("reference-row").first().getByTestId("consistency")).toHaveAttribute("data-state", "conflicts");
+});
+
+test("Phase 33: admin buttons react at once; drag and drop onto photo slots; a photo reading is dropped when the photos change", async ({ page }) => {
+  await adminLogin(page);
+  await page.goto("/admin/catalogue?add=1#add-product");
+  const form = page.getByTestId("add-product-form");
+  const slot = form.getByTestId("ref-photo-front-slot");
+  await expect(slot).toContainText("Drag and drop or click to upload");
+  // Drop a file on the slot: purple drag-over state, then the same single upload as a picked file (no AI, no submit).
+  let extracts = 0, posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /\/api\/admin\/extract$/.test(r.url())) extracts++; if (r.method() === "POST" && r.headers()["next-action"]) posts++; });
+  const bytes = (await import("node:fs")).readFileSync(FRONT).toString("base64");
+  const dt = await page.evaluateHandle((b64) => {
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const d = new DataTransfer();
+    d.items.add(new File([bin], "front.jpg", { type: "image/jpeg" }));
+    return d;
+  }, bytes);
+  await slot.dispatchEvent("dragenter", { dataTransfer: dt });
+  await expect(slot).toHaveAttribute("data-drag-over", "true");
+  await expect(slot).toContainText("Drop to upload");
+  await page.screenshot({ path: "test-results/screens/admin-drag-over.png" });
+  await slot.dispatchEvent("drop", { dataTransfer: dt });
+  await expect(slot).toHaveAttribute("data-state", "done");
+  await expect(slot).not.toHaveAttribute("data-drag-over", "true");
+  expect(extracts).toBe(0);
+  expect(posts).toBe(0);
+  // A file dropped outside any slot doesn't navigate away.
+  const before = page.url();
+  await page.locator("main").dispatchEvent("drop", { dataTransfer: dt });
+  expect(page.url()).toBe(before);
+
+  // Read, then replace a photo: the reading (and the record submitted with it) is dropped.
+  await form.getByTestId("ref-photo-back").setInputFiles(BACK);
+  await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done");
+  await page.getByTestId("new-product").fill(`Dropbrand Gel ${uniq()} 75 ml`);
+  await form.getByTestId("ai-read").click();
+  await expect(form.getByTestId("ai-results")).toBeVisible();
+  // "Use all photo readings": replaces the clearly read values that differ, marks each, saves nothing.
+  await form.getByTestId("ai-use-all").click();
+  await expect(page.getByTestId("new-product")).toHaveValue("Demo Dairy Yoghurt Drink 500 ml");
+  await expect(form.getByTestId("ai-updated-productName")).toContainText("Updated from photo (was");
+  await form.getByTestId("ref-photo-back").setInputFiles(await solidPng(page, "#7a7a7a", "pack.png", true));
+  await expect(form.getByTestId("ai-read-stale")).toBeVisible();
+  await expect(form.locator('input[name="aiReading"]')).toHaveCount(0);
+  expect(extracts).toBe(1);
 });

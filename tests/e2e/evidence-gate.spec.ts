@@ -68,7 +68,7 @@ test("rejected: mandatory category evidence missing (medicine batch/expiry)", as
   const blue = await solidPng(page, "#1e3fd0", "back.png", true);
   await add(page, blue, 2);
   await add(page, blue, 3);
-  await expect(page.locator('[data-evidence="batch_expiry"][data-captured="false"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="batch_expiry"][data-captured="false"]')).toBeAttached();
   await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0);
   const r = await directVerify(page, await scanId(page), baseURL ?? "");
   expect(r.status).toBe(409);

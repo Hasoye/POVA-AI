@@ -67,7 +67,7 @@ describe("autonomous inspection: evidence recovery", () => {
     const p = run("sachet_pouch", [FRONT(), BACK_MAKER({ unclear: [{ detail: "barcode", reason: "glare" }] })], failed("barcode", OBJECTIVE_ATTEMPTS.barcode));
     expect(p.inspection.complete).toBe(true);
     expect(p.inspection.evidence.barcode).toBe("unreadable");
-    expect(p.inspection.limitations.map((l) => l.text)).toContain("The barcode could not be read clearly.");
+    expect(p.inspection.limitations.map((l) => l.text)).toContain("Barcode unclear.");
   });
   it("the model's suggestion is used only when valid for the objective and the packaging form", () => {
     // Phase 32: a detail not seen yet is first asked for with its usual location; the model's valid suggestion is
@@ -106,7 +106,7 @@ describe("autonomous inspection: missing evidence and completion", () => {
     expect(p.inspection.completion).toBe("no_further_opportunities");
     expect(verificationEligibility(p).mode).toBe("with_limitations");
     expect(p.inspection.evidence.barcode).toBe("not_detected"); // never "absent" just because it wasn't seen
-    expect(p.inspection.limitations.map((l) => l.text)).toEqual(["No barcode was detected during inspection."]);
+    expect(p.inspection.limitations.map((l) => l.text)).toEqual(["No barcode detected."]);
     expect(p.next).toBeNull();
   });
   it("idle attempts (a held view, nothing sent) count — a stationary product never traps the person", () => {
@@ -133,7 +133,7 @@ describe("autonomous inspection: missing evidence and completion", () => {
     const both = run("sachet_pouch", [f(["product_identity", "packaging"], "front", { absent: ["barcode"] }), BACK_MAKER({ absent: ["barcode"] })]);
     expect(both.inspection.evidence.barcode).toBe("absent");
     expect(both.inspection.complete).toBe(true); // nothing asks for it any more
-    expect(both.inspection.limitations.map((l) => l.text)).toEqual(["No barcode is printed on the packaging."]);
+    expect(both.inspection.limitations.map((l) => l.text)).toEqual(["No barcode on the packaging."]);
     // A box has more faces: two aren't enough to call it absent.
     expect(run("box_carton", [f(["product_identity", "packaging"], "front", { absent: ["barcode"] }), BACK_MAKER({ absent: ["barcode"] })]).inspection.evidence.barcode).not.toBe("absent");
   });

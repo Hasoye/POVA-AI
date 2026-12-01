@@ -101,7 +101,7 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   // source instead (social media isn't offered), and the database still checks the tier.
   // Verifying needs the photo check first (AI reading compared with the product details); it never approves anything.
   await expect(first.getByTestId("verify-needs-check")).toBeVisible();
-  await expect(first.getByTestId("ref-verify")).toHaveCount(0);
+  await expect(first.getByTestId("ref-manual-check")).toHaveAttribute("required", ""); // Phase 33: or confirm a manual comparison
   await first.getByTestId("consistency-run").click();
   await expect(page.getByTestId("flash-ok")).toContainText("Photos checked");
   await expect(first.getByTestId("consistency")).toHaveAttribute("data-state", "nothing_readable");
@@ -162,9 +162,12 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
   await expect(row.getByTestId("reference-provenance").locator("figcaption")).toHaveText(["Receipt"]);
   await expect(row.getByTestId("reference-photos")).not.toContainText("Receipt"); // evidence never mixed into product photos
   // One-staff MVP: the uploader verifies their own reference.
-  await row.getByTestId("consistency-run").click();
-  await expect(page.getByTestId("current-reference").getByTestId("reference-row").filter({ hasText: src }).getByTestId("consistency")).toHaveAttribute("data-state", "nothing_readable");
+  // Phase 33: approved WITHOUT an AI check — only with the explicit manual comparison (recorded as manual).
+  await expect(row.getByTestId("consistency")).toHaveAttribute("data-state", "unchecked");
   await row.getByTestId("ref-method").fill("Bought sealed from authorised distributor and inspected");
+  await row.getByTestId("ref-verify").click(); // the browser requires the confirmation first: nothing is sent
+  await expect(row.getByTestId("reference-status")).toHaveText("Awaiting approval");
+  await row.getByTestId("ref-manual-check").check();
   await row.getByTestId("ref-verify").click();
   await expect(page.getByTestId("flash-ok")).toContainText("verified");
   await expect(page.getByTestId("current-reference").getByTestId("reference-row").filter({ hasText: src }).getByTestId("reference-status")).toHaveText("Trusted reference");

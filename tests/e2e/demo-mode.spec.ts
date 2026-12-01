@@ -39,11 +39,11 @@ test("demo desktop: guided upload → retake/remove → verification progress �
 
   // 1: front → asks for the back.
   await page.getByTestId("file-input").setInputFiles(PHOTO);
-  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeAttached();
   await expect(page.getByTestId("next-title")).toHaveText("Next: Back of the box");
   // 2: back label → asks for the barcode.
   await page.getByTestId("file-input").setInputFiles(PHOTO);
-  await expect(page.locator('[data-evidence="manufacturer"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="manufacturer"][data-captured="true"]')).toBeAttached();
   await expect(page.getByTestId("next-title")).toContainText("Barcode");
   // Remove the back photo → guidance moves back to the manufacturer details.
   await expect(page.getByTestId("view-card")).toHaveCount(2);
@@ -51,10 +51,10 @@ test("demo desktop: guided upload → retake/remove → verification progress �
   await expect(page.getByTestId("view-card")).toHaveCount(1);
   await expect(page.locator('[data-evidence="manufacturer"][data-captured="true"]')).toHaveCount(0);
   await page.getByTestId("file-input").setInputFiles(PHOTO);
-  await expect(page.locator('[data-evidence="manufacturer"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="manufacturer"][data-captured="true"]')).toBeAttached();
   // 3: barcode → sufficient.
   await page.getByTestId("file-input").setInputFiles(PHOTO);
-  await expect(page.locator('[data-evidence="barcode"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="barcode"][data-captured="true"]')).toBeAttached();
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await page.screenshot({ path: "test-results/screens/demo-desktop-ready.png", fullPage: true });
 

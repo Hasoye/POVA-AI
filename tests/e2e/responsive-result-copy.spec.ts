@@ -30,9 +30,22 @@ test("Product not found + Notify us: concise copy and responsive layout at 320 /
     if (w >= 375) expect(await lines(page, "not-fake-note"), at).toBeLessThanOrEqual(2);
     // Evidence checklist and limitations stay.
     await expect(page.getByTestId("inspection-summary").locator("[data-detail]").first()).toBeVisible();
+    // Phase 33: evidence and limitation texts are left-aligned, each icon centred on its text's FIRST line.
+    for (const li of await page.getByTestId("inspection-summary").locator("li").all()) {
+      const r = await li.evaluate((el) => {
+        const text = el.querySelector("span:last-child") as HTMLElement;
+        const icon = el.firstElementChild as HTMLElement;
+        const t = text.getBoundingClientRect(), i = icon.getBoundingClientRect();
+        const lh = parseFloat(getComputedStyle(text).lineHeight);
+        return { align: getComputedStyle(text).textAlign, firstLineMid: t.top + lh / 2, iconMid: i.top + i.height / 2, textLeft: t.left, iconRight: i.right };
+      });
+      expect(["left", "start"], at).toContain(r.align);
+      expect(Math.abs(r.firstLineMid - r.iconMid), at).toBeLessThanOrEqual(2.5);
+      expect(r.textLeft, at).toBeGreaterThan(r.iconRight);
+    }
     // Notify us: short intro (two lines max on phones), short helpers.
-    await expect(page.getByTestId("request-intro")).toHaveText("Request a product review. We’ll let you know when it’s available.");
-    if (w >= 375) expect(await lines(page, "request-intro"), at).toBeLessThanOrEqual(2);
+    await expect(page.getByTestId("request-intro")).toHaveText("We’ll review this product and notify you.");
+    expect(await lines(page, "request-intro"), at).toBeLessThanOrEqual(w >= 375 ? 1 : 2);
     await expect(page.getByTestId("request-upload-hint")).toHaveText("2 more images · JPG, PNG, WebP · 10 MB each");
     if (w >= 375) expect(await lines(page, "request-upload-hint"), at).toBe(1);
     await expect(page.getByTestId("request-email-hint")).toHaveText("We’ll email you when it’s available.");
@@ -52,7 +65,8 @@ test("Product not found + Notify us: concise copy and responsive layout at 320 /
     for (const id of ["not-fake-note", "request-intro", "request-upload-hint", "request-email-hint"]) {
       expect(await page.getByTestId(id).evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${id} at ${at}`).toBe(true);
     }
-    if (w === 375) await page.screenshot({ path: "test-results/screens/phase32-product-not-found-375.png", fullPage: true });
+    if (w === 375) await page.screenshot({ path: "test-results/screens/phase33-product-not-found-375.png", fullPage: true });
+    if (w === 1440) await page.screenshot({ path: "test-results/screens/phase33-product-not-found-desktop.png", fullPage: true });
   }
   // Dynamic count, unchanged limits.
   await page.getByTestId("request-scan-photo-remove").click();

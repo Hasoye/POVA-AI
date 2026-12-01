@@ -98,7 +98,7 @@ test("inspection: a product WITHOUT a barcode — one tap, bounded barcode attem
   await expect(summary.locator('[data-detail="barcode"]')).toContainText("Barcode — Not found");
   // Neutral: no red cross for an unavailable detail.
   await expect(summary.locator('[data-detail="barcode"] svg')).toHaveCount(0);
-  await expect(page.getByTestId("inspection-limitations")).toContainText("No barcode was detected during inspection.");
+  await expect(page.getByTestId("inspection-limitations")).toContainText("No barcode detected.");
   // A missing barcode is a limitation, never a counterfeit finding.
   await expect(page.getByTestId("result-page")).not.toHaveAttribute("data-verdict", "major_mismatch");
   await page.screenshot({ path: "test-results/screens/mobile-inspection-no-barcode-result.png", fullPage: true });

@@ -207,6 +207,7 @@ export function CameraCapture(props: {
     }
     torchRef.current = { on: next.on, track };
     setTorch(next);
+    if (next.on) dispatch({ type: "acted", now: performance.now() }); // light added: reassess soon, don't wait it out
     if (!next.supported) {
       setFlashNote("Flashlight not available");
       setTimeout(() => setFlashNote(null), 1800);
@@ -355,7 +356,7 @@ export function CameraCapture(props: {
       const serverNew = p.lastImage?.newEvidence;
       if (!view || !p.lastImage?.usable) {
         const issue = (p.lastImage?.issues[0] ?? "blur") as QualityIssue;
-        dispatch({ type: "poor", now: at, text: ISSUE_TEXT[issue] ?? ISSUE_TEXT.blur }); // never counts against the product
+        dispatch({ type: "poor", now: at, text: ISSUE_TEXT[issue] ?? ISSUE_TEXT.blur, issue }); // never counts against the product
         return;
       }
       // Progress = new evidence OR a newly confirmed physical surface (both server-judged). A retake/replacement
@@ -379,7 +380,9 @@ export function CameraCapture(props: {
         // Never just "already captured": say the next physical movement (the server's inspection has already taken
         // this photo into account, so its instruction is the next useful view).
         dispatch({ type: "nothing_new", now: at,
-          text: repeated || barcode ? p.next?.short ?? "Show another side" : UNCERTAIN_SURFACE_TEXT });
+          // The server's next instruction whenever it has one (Phase 33: an uncertain surface used to replace it with a
+          // generic line, hiding contextual requests such as "Show manufacturer details (usually on the back)").
+          text: p.next?.short ?? (repeated || barcode ? "Show another side" : UNCERTAIN_SURFACE_TEXT) });
       }
     } catch (e) {
       if (!alive.current || abort.signal.aborted) return;
@@ -465,6 +468,10 @@ export function CameraCapture(props: {
   const stalled = noEvidence && !checking && !managing && auto.pauseReason !== "service"
     && (complete ? stallSeen < analysed : analysed >= 2 && stallSeen === 0);
 
+  const showStartOver = !!(props.resumed && props.onStartOver && !running && !starting && !wantStart);
+  // Anything to show under the camera? Usually not — then the camera fills the screen (Phase 33).
+  const hasBelow = managing || !!retake || canSkip || showStartOver || !!props.demo || !!error;
+
   // ---------------------------------------------------------------- render
   const problem = suspended ? null : CAMERA_PROBLEM[camera.state] ?? null;
   const unavailable = problem !== null;
@@ -479,7 +486,7 @@ export function CameraCapture(props: {
   const serviceWait = service && Number.isFinite(service.until) ? Math.max(0, Math.ceil((service.until - now) / 1000)) : null;
   return (
     <div className={styles.mobile} data-testid="camera-capture" data-auto-phase={auto.phase} data-camera={camera.state}>
-      <div className={styles.camera} data-testid="camera-view">
+      <div className={`${styles.camera} ${hasBelow ? "" : styles.cameraFull}`} data-testid="camera-view">
         <video ref={videoRef} className={styles.video} playsInline muted aria-label="Camera preview" />
         <div className={styles.topBar}>
           <button className={`${styles.iconBtn} ${styles.glass} ${torch.on ? styles.flashOn : ""}`} onClick={toggleTorch} disabled={!torch.supported}
@@ -548,7 +555,11 @@ export function CameraCapture(props: {
         </div>
       </div>
 
-      <div className={styles.below}>
+      {/* Hidden mirror of the server's progress (tests and diagnostics only) and the screen-reader announcer: kept
+          outside the visible area so an empty bottom band never appears. */}
+      {!managing && <AiChecks progress={progress} current={currentTargets} layout="row" mirror />}
+      <p className="sr-only" aria-live="polite" data-testid="scan-announcer">{announce}</p>
+      {hasBelow && <div className={styles.below}>
         {managing ? (
           <div className={styles.manage} data-testid="photo-manager">
             <div className={styles.manageHead}>
@@ -579,11 +590,7 @@ export function CameraCapture(props: {
               })}
             </ul>
           </div>
-        ) : (
-          // Inspection progress is internal: no surface or evidence checklist on screen. A hidden mirror of the
-          // server's progress stays in the DOM for automated tests and diagnostics only.
-          <AiChecks progress={progress} current={currentTargets} layout="row" mirror />
-        )}
+        ) : null}
 
         {retake && (
           <button className={styles.textLink} onClick={() => setRetake(null)} data-testid="cancel-retake">Cancel retake</button>
@@ -593,14 +600,13 @@ export function CameraCapture(props: {
             Can&apos;t find the barcode?
           </button>
         )}
-        {props.resumed && props.onStartOver && !running && !starting && !wantStart && (
+        {showStartOver && props.onStartOver && (
           <button className={styles.textLink} onClick={props.onStartOver} data-testid="start-over">Start a new scan instead</button>
         )}
 
         {props.demo && <p className={styles.continueNote} data-testid="demo-notice">Demo scan — images are not uploaded or saved.</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        <p className="sr-only" aria-live="polite" data-testid="scan-announcer">{announce}</p>
-      </div>
+      </div>}
       {service && (
         // AI service problem — never presented as a photo problem. Photos and progress are kept; nothing is sent
         // until the person explicitly tries again after the cool-down (configuration / budget: not from here).

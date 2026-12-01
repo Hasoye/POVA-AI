@@ -12,6 +12,8 @@ export interface ScanView {
   request: CaptureRequest | null;
   /** Surfaces this photo was confirmed to show (observed, never inferred from the request). */
   surfaces: Surface[];
+  /** What this photo showed, with values read from it (Phase 33). Absent in older answers / demo mode. */
+  details?: { key: string; label: string; value: string | null; state: "read" | "unclear" | "partial" }[];
 }
 
 export interface Progress {
@@ -29,6 +31,8 @@ export interface Progress {
   guidance: string | null;
   offerFallbacks: boolean;
   productName: string | null;
+  /** Packaging structure as observed (which optional views make sense). */
+  packagingType?: string | null;
   imageCount: number;
   /**
    * The photo just sent. Received ≠ useful: usable = passed quality checks; newEvidence = the server found something

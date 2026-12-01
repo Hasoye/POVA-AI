@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { UUID_RE } from "@/lib/server/http";
@@ -72,7 +73,7 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
               {d.scan.hold.retention_hold
                 ? <span className={styles.muted}>Photos on hold: {d.scan.hold.retention_hold_reason}</span>
                 : <input name="reason" className={styles.input} placeholder="Reason to keep photos (investigation)" />}
-              <button className={styles.btnGhost}>{d.scan.hold.retention_hold ? "Lift photo hold" : "Keep photos for investigation"}</button>
+              <PendingButton className={styles.btnGhost}>{d.scan.hold.retention_hold ? "Lift photo hold" : "Keep photos for investigation"}</PendingButton>
             </form>
           )}
           <TechnicalDetails summary="View technical details (full audit record)"><p className={styles.muted}>Model {d.scan.result.model_version ?? "—"}</p><pre className={styles.pre}>{JSON.stringify(d.scan.result.audit, null, 2)}</pre></TechnicalDetails>
@@ -101,8 +102,8 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
           <h2 className={styles.h2}>Repeated scan anomaly <StatusBadge {...status(CLUSTER_STATUS, d.cluster.status)} /></h2>
           <p className={styles.muted}>{d.cluster.signature} — {d.cluster.independent_users} independent verified user(s), {d.cluster.scan_count} scan(s) in total.</p>
           {d.cluster.status === "pending_review" && <div className={styles.inline} style={{ marginTop: 10 }}>
-            <form action={resolveCluster}><input type="hidden" name="id" value={d.cluster.id} /><input type="hidden" name="reviewId" value={id} /><input type="hidden" name="action" value="promote" /><button className={styles.btnGhost}>Promote to pattern (Under Review)</button></form>
-            <form action={resolveCluster}><input type="hidden" name="id" value={d.cluster.id} /><input type="hidden" name="reviewId" value={id} /><input type="hidden" name="action" value="dismiss" /><button className={styles.btnGhost}>Dismiss</button></form></div>}
+            <form action={resolveCluster}><input type="hidden" name="id" value={d.cluster.id} /><input type="hidden" name="reviewId" value={id} /><input type="hidden" name="action" value="promote" /><PendingButton className={styles.btnGhost}>Promote to pattern (Under Review)</PendingButton></form>
+            <form action={resolveCluster}><input type="hidden" name="id" value={d.cluster.id} /><input type="hidden" name="reviewId" value={id} /><input type="hidden" name="action" value="dismiss" /><PendingButton className={styles.btnGhost}>Dismiss</PendingButton></form></div>}
         </section>
       )}
 
@@ -118,7 +119,7 @@ export default async function ReviewDetail({ params, searchParams }: { params: P
             </select></label>
             <label className={styles.field}>Notes<textarea name="notes" className={styles.textarea} /></label>
             <label className={styles.field}>After saving<select name="close" className={styles.select}><option value="true">Close the review</option><option value="false">Keep it open</option></select></label>
-            <button className={styles.btn} data-testid="decide">Record decision</button>
+            <PendingButton className={styles.btn} data-testid="decide">Record decision</PendingButton>
           </form>
         )}
       </section>

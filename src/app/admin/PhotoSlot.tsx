@@ -6,6 +6,8 @@ import styles from "./admin.module.css";
  * One labelled photo slot. The chosen photo is uploaded on its own, straight away (never inside the form submission):
  * start → PUT to private storage → server validates and re-encodes → the slot holds the signed grant the form submits.
  * Uploading / uploaded / failed are shown per slot, and a failed photo can be retried without touching the others.
+ * Phase 33: a photo can also be dropped onto the slot (same checks, same single upload — a drop never reads the photo
+ * with AI and never submits the form). The file input stays the keyboard and screen-reader path.
  */
 type State = { s: "empty" } | { s: "uploading" } | { s: "done"; token: string; name: string } | { s: "failed"; message: string };
 
@@ -70,6 +72,16 @@ export function PhotoSlot({ field, use, view, label, required = false, markOptio
   const [preview, setPreview] = useState<string | null>(null);
   const file = useRef<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  const depth = useRef(0);
+  const token = state.s === "done" ? state.token : "";
+  // Tell the form the photos changed (e.g. a photo reading made before is no longer about these photos).
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    box.current?.dispatchEvent(new CustomEvent("pova-photo-change", { bubbles: true }));
+  }, [token]);
 
   // After a failed save the page reloads with ?error=: keep photos already uploaded so only the problem needs fixing.
   useEffect(() => {
@@ -96,15 +108,35 @@ export function PhotoSlot({ field, use, view, label, required = false, markOptio
     }
   }
 
-  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  function choose(f: File) {
     setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(f); });
     void run(f);
   }
+  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    choose(f);
+  }
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  const busy = state.s === "uploading";
+  const drop = {
+    onDragEnter: (e: React.DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); depth.current += 1; if (!busy) setOver(true); },
+    onDragOver: (e: React.DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = busy ? "none" : "copy"; },
+    onDragLeave: (e: React.DragEvent) => { if (!hasFiles(e)) return; depth.current = Math.max(0, depth.current - 1); if (!depth.current) setOver(false); },
+    onDrop: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); // never let the browser open the file instead
+      e.stopPropagation();
+      depth.current = 0;
+      setOver(false);
+      if (busy) return;
+      const f = e.dataTransfer.files?.[0];
+      if (f) choose(f); // one photo per slot: the first file; type and size are checked exactly as for a picked file
+    }
+  };
 
   return (
-    <div className={styles.slot} data-upload-slot={field} data-state={state.s} data-required={(required && !existing) || undefined} data-existing={existing ? "true" : undefined} data-label={label} data-testid={testId ? `${testId}-slot` : undefined}>
+    <div ref={box} className={styles.slot} {...drop} data-dropzone="" data-drag-over={over || undefined} data-upload-slot={field} data-state={state.s} data-required={(required && !existing) || undefined} data-existing={existing ? "true" : undefined} data-label={label} data-testid={testId ? `${testId}-slot` : undefined}>
       <span className={styles.slotLabel}>{label}{required ? <span className={styles.req}> · required</span> : markOptional && <span className={styles.req}> · optional</span>}</span>
       {hint && <span className={styles.hint}>{hint}</span>}
       {existing && state.s === "empty" && (
@@ -112,6 +144,7 @@ export function PhotoSlot({ field, use, view, label, required = false, markOptio
       )}
       {/* No name: the file itself is never part of the form submission — only the grant below is. */}
       <input ref={input} type="file" accept={TYPES.join(",")} className={styles.fileInput} title={hint} onChange={onPick} data-testid={testId} aria-label={existing ? `Replace ${label} photo` : `${label} photo`} />
+      <span className={styles.dropHint} aria-hidden data-testid={testId ? `${testId}-drop-hint` : undefined}>{over ? "Drop to upload" : "Drag and drop or click to upload"}</span>
       <input type="hidden" name={field} value={state.s === "done" ? state.token : ""} />
       <span className={styles.slotStatus} role="status" aria-live="polite">
         {state.s === "uploading" && <span className={styles.muted}>Uploading…</span>}

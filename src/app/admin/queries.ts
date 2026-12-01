@@ -46,15 +46,21 @@ export interface ActivityData { rows: (AuditRow & { id: number; object_id: strin
 
 /** Audit rows plus the lookups needed to describe them in plain language. Admin-only (audit_logs RLS). */
 export async function activity(tx: Tx, limit: number, type?: string | null): Promise<ActivityData> {
-  const rows = await tx<(AuditRow & { id: number; object_id: string | null; created_at: Date })[]>`
+  // Phase 33: the four reads are independent — issued together (pipelined) instead of one after another.
+  const [rows, productRows, variantRows, versionRows] = await Promise.all([
+    tx<(AuditRow & { id: number; object_id: string | null; created_at: Date })[]>`
     select a.id, a.actor_id::text as actor, a.actor_role, a.action, a.object_type, a.object_id, a.before_state, a.after_state, a.created_at
-    from public.audit_logs a where (${type ?? null}::text is null or a.object_type = ${type ?? null}) order by a.id desc limit ${limit}`;
-  const products = new Map((await tx<{ id: string; label: string }[]>`select id::text as id, brand || ' ' || name as label from public.products`).map((r) => [r.id, r.label]));
-  const variants = new Map((await tx<{ id: string; label: string }[]>`
-    select v.id::text as id, p.brand || ' ' || p.name || ' · ' || v.net_content as label from public.product_variants v join public.products p on p.id = v.product_id`).map((r) => [r.id, r.label]));
-  const versions = new Map((await tx<{ id: string; label: string }[]>`
+    from public.audit_logs a where (${type ?? null}::text is null or a.object_type = ${type ?? null}) order by a.id desc limit ${limit}`,
+    tx<{ id: string; label: string }[]>`select id::text as id, brand || ' ' || name as label from public.products`,
+    tx<{ id: string; label: string }[]>`
+    select v.id::text as id, p.brand || ' ' || p.name || ' · ' || v.net_content as label from public.product_variants v join public.products p on p.id = v.product_id`,
+    tx<{ id: string; label: string }[]>`
     select pv.id::text as id, p.brand || ' ' || p.name || ' · ' || v.net_content || ' · ' || pv.label as label
-    from public.packaging_versions pv join public.product_variants v on v.id = pv.variant_id join public.products p on p.id = v.product_id`).map((r) => [r.id, r.label]));
+    from public.packaging_versions pv join public.product_variants v on v.id = pv.variant_id join public.products p on p.id = v.product_id`
+  ]);
+  const products = new Map(productRows.map((r) => [r.id, r.label]));
+  const variants = new Map(variantRows.map((r) => [r.id, r.label]));
+  const versions = new Map(versionRows.map((r) => [r.id, r.label]));
   // Staff identities (emails live in the auth schema, not readable by the session role) resolved server-side.
   const ids = [...new Set(rows.map((r) => r.actor).filter((x): x is string => !!x))];
   const names = new Map((ids.length ? await db()<{ id: string; label: string }[]>`

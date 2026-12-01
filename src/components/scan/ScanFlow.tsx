@@ -180,10 +180,22 @@ export function ScanFlow() {
     dbg("scan_start_afresh");
   }, []);
 
+  // Close (X): immediate. The scanner is taken off screen at once — which stops automatic capture, aborts an upload in
+  // flight, switches the flashlight off and releases the camera (CameraCapture's cleanup) — and nothing that answers
+  // later may reopen anything or navigate (closing.current). Home was prefetched, so the navigation itself is quick.
+  const closing = useRef(false);
+  const [closed, setClosed] = useState(false);
   const closeScanner = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    navigated.current = true; // no late result / verification navigation from this session
+    alive.current = false;
     clearSession(); // an abandoned session is never resumed
+    dbg("scanner_close");
+    setClosed(true);
     router.push("/");
   }, [router]);
+  useEffect(() => { router.prefetch("/"); }, [router]);
 
   /** Straight to the result — once; the saved session ends here. */
   const openResult = useCallback((id: string) => {
@@ -293,6 +305,7 @@ export function ScanFlow() {
     setPhase("error");
   }, [openResult, scanId]);
 
+  if (closed) return <div className={styles.closing} aria-busy="true" data-testid="scanner-closing" />;
   if (phase === "blocked" && blocked) return <ScanCreationPaused until={blocked.until} onRetry={startAfresh} onHome={closeScanner} />;
 
   if (phase === "error" && error) {

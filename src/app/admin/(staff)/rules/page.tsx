@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/server/admin";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { asUser } from "@/lib/server/db";
 import { day, dayTime } from "@/lib/admin/presentation";
 import { activateRuleVersion, createRuleVersion } from "../../actions";
@@ -44,7 +45,7 @@ export default async function Settings({ searchParams }: { searchParams: SP }) {
                 <TechnicalDetails summary="View version"><pre className={styles.pre}>{JSON.stringify(r.rules, null, 2)}</pre></TechnicalDetails>
               </div>
               <div className={styles.rowSide}>
-                {!r.is_active && <form action={activateRuleVersion}><input type="hidden" name="id" value={r.id} /><button className={styles.btnGhost}>Activate</button></form>}
+                {!r.is_active && <form action={activateRuleVersion}><input type="hidden" name="id" value={r.id} /><PendingButton className={styles.btnGhost}>Activate</PendingButton></form>}
               </div>
             </li>
           ))}
@@ -61,7 +62,7 @@ export default async function Settings({ searchParams }: { searchParams: SP }) {
               <label className={styles.field}>Rules (JSON)
                 <textarea name="rules" className={`${styles.textarea} ${styles.code}`} defaultValue={JSON.stringify(active?.rules ?? {}, null, 2)} data-testid="rules-json" /></label>
               <label className={styles.field}>What changed and why<input name="notes" className={styles.input} /></label>
-              <button className={styles.btn} data-testid="rules-save">Save as new version</button>
+              <PendingButton className={styles.btn} data-testid="rules-save">Save as new version</PendingButton>
             </form>
           </div>
         </details>

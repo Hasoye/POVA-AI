@@ -108,7 +108,7 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await expect(page.getByTestId("report-link")).toHaveCount(0);
   await expect(page.getByText(/Verification Id/i)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Notify us about this product" })).toBeVisible();
-  await expect(page.getByTestId("request-intro")).toHaveText("Request a product review. We’ll let you know when it’s available.");
+  await expect(page.getByTestId("request-intro")).toHaveText("We’ll review this product and notify you.");
   await expect(page.getByTestId("request-email-hint")).toHaveText("We’ll email you when it’s available.");
   await expect(page.getByText("Upload product image (optional)")).toBeVisible();
   await expect(page.getByText(/Photo from your scan|Attached automatically/)).toHaveCount(0);

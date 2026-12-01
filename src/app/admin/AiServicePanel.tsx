@@ -1,4 +1,5 @@
 import { aiUsageReport } from "@/lib/server/ai-guard";
+import { PendingButton } from "./PendingButton";
 import { Section } from "./components";
 import { aiAllowRequests, aiCheckModel, aiRunOneTest } from "./ai-actions";
 import styles from "./admin.module.css";
@@ -34,9 +35,9 @@ export async function AiServicePanel() {
         </div></li>
       </ul>
       <div className={styles.rowActions}>
-        <form action={aiCheckModel}><button className={styles.btnGhost} data-testid="ai-check-model">Check model (no generation)</button></form>
-        <form action={aiRunOneTest}><button className={styles.btnGhost} data-testid="ai-run-test">Send one test request</button></form>
-        {paused && <form action={aiAllowRequests}><button className={styles.btnGhost} data-testid="ai-allow">Allow requests again</button></form>}
+        <form action={aiCheckModel}><PendingButton className={styles.btnGhost} data-testid="ai-check-model">Check model (no generation)</PendingButton></form>
+        <form action={aiRunOneTest}><PendingButton className={styles.btnGhost} data-testid="ai-run-test">Send one test request</PendingButton></form>
+        {paused && <form action={aiAllowRequests}><PendingButton className={styles.btnGhost} data-testid="ai-allow">Allow requests again</PendingButton></form>}
       </div>
     </Section>
   );

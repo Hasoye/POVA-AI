@@ -1,7 +1,7 @@
 import { formatPackDate } from "@/lib/references/dates";
 import type { ConsistencyReport } from "@/lib/references/consistency";
 import { consistencyFor } from "@/lib/server/reference-ai";
-import { aiServiceStatus } from "@/lib/server/ai-guard";
+import { adminAiStatus } from "@/lib/server/ai-guard";
 import { ConsistencyPanel } from "../../ConsistencyPanel";
 import Link from "next/link";
 import { requireStaff } from "@/lib/server/admin";
@@ -46,14 +46,17 @@ export default async function References({ searchParams }: { searchParams: Promi
       order by r.created_at desc`
   }));
   // Same photo check as on the product page (stored readings vs current details; no new AI request here).
+  // Only needed when something awaits approval; started now so it runs alongside the photo-check reads.
+  const aiStatus = d.refs.some((x) => ["pending", "reviewed"].includes(x.status)) ? adminAiStatus().catch(() => ({ state: "unavailable" as const })) : Promise.resolve({ state: "available" as const });
   const checks = new Map<string, { report: ConsistencyReport | null; stale: boolean; checked: boolean }>();
   await asUser(staff.userId, async (tx) => {
-    for (const r of d.refs.filter((x) => ["pending", "reviewed"].includes(x.status))) {
+    // All references at once (queries pipeline on the one connection) instead of one after another.
+    await Promise.all(d.refs.filter((x) => ["pending", "reviewed"].includes(x.status)).map(async (r) => {
       const c = await consistencyFor(tx, r.id);
       checks.set(r.id, { report: c.report, stale: c.stale, checked: !!c.check });
-    }
+    }));
   });
-  const aiAvailable = (await aiServiceStatus().catch(() => ({ state: "unavailable" }))).state === "available";
+  const aiAvailable = (await aiStatus).state === "available";
   const count = (keys: readonly string[]) => d.counts.filter((c) => keys.includes(c.status)).reduce((a, c) => a + c.n, 0);
   const back = `/admin/references?tab=${tab.key}`;
 
@@ -121,7 +124,7 @@ export default async function References({ searchParams }: { searchParams: Promi
                   )}
                   {open && checks.get(r.id) && (() => {
                     const c = checks.get(r.id) as { report: ConsistencyReport | null; stale: boolean; checked: boolean };
-                    return <ConsistencyPanel referenceId={r.id} back={back} editHref={`/admin/variants/${r.variant_id}?edit=1`} report={c.report} stale={c.stale} checked={c.checked} isAdmin={staff.isAdmin} />;
+                    return <ConsistencyPanel referenceId={r.id} back={back} editHref={`/admin/variants/${r.variant_id}?edit=1&fix=${r.id}`} report={c.report} stale={c.stale} checked={c.checked} isAdmin={staff.isAdmin} aiAvailable={aiAvailable} />;
                   })()}
                   {open && (
                     <div className={styles.cardFoot}>

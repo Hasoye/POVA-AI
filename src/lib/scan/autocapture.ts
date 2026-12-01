@@ -48,12 +48,25 @@ export const AUTO = {
   minGapMs: 900,
   /** Brief success state ("✓ Front captured") before the next instruction. */
   acceptedMs: 700,
-  nothingNewMs: 1200,
+  /** After "nothing new": the next instruction stays and nothing is captured for this long — time to reposition
+   *  (Phase 33: 1.2 s was often shorter than the movement it asked for). A NEW view is still required to capture. */
+  nothingNewMs: 1800,
   poorMs: 1500,
+  /**
+   * Phase 33 — time to ACT on a correction. After a photo the server judged poor, its fix stays on screen and nothing
+   * is captured for this long (lighting / glare: long enough to find light or switch on the flashlight). Acting on it
+   * (e.g. the flashlight) shortens the wait to `reassessMs`. Successful captures are never slowed by this.
+   */
+  actMs: 2600,
+  lightActMs: 4000,
+  reassessMs: 900,
+  /** A live correction that has been shown stays until the frame has been clean for this many samples (hysteresis). */
+  hintClearSamples: 3,
   /** Backoff after a frame the server couldn't analyse (× consecutive failures). */
   failBaseMs: 2000,
-  /** Automatic capture pauses (manual shutter / retry stay available) after this many in a row. */
-  maxPoor: 2,
+  /** Automatic capture pauses (manual shutter / retry stay available) after this many in a row (Phase 33: 3 — a
+   *  recoverable photo problem is handled by the instruction first, the sheet only when it keeps happening). */
+  maxPoor: 3,
   /** Unusable AI answers for single photos before auto-capture pauses (provider failures pause at once). */
   maxFailures: 2,
   /** Shortest pause after a temporary AI-service failure or rate limit before an explicit "Try again" is possible. */
@@ -336,6 +349,8 @@ export interface AutoState {
   stable: number;
   hint: FrameHint | null;
   hintRun: number;
+  /** Clean samples since a shown correction (hysteresis before it clears). */
+  clearRun: number;
   /** Views that added evidence, by image id (removed when the photo is removed). */
   accepted: { id: string | null; hash: Uint8Array }[];
   /**
@@ -372,7 +387,7 @@ export interface AutoMemory { accepted: AutoState["accepted"]; rejected: Uint8Ar
 const MAX_REJECTED = 8;
 
 export const initialAuto = (memory?: AutoMemory): AutoState => ({
-  phase: "starting_camera", prev: null, stable: 0, hint: null, hintRun: 0, accepted: memory?.accepted ?? [], rejected: memory?.rejected ?? [], pending: null,
+  phase: "starting_camera", prev: null, stable: 0, hint: null, hintRun: 0, clearRun: 0, accepted: memory?.accepted ?? [], rejected: memory?.rejected ?? [], pending: null,
   manual: false, retake: false, until: 0, lastCaptureAt: -Infinity, stuckSince: null, stabilisingSince: null, sharpRef: 0, poor: 0, failures: 0, pauseReason: null, service: null, message: null
 });
 
@@ -385,7 +400,9 @@ export type AutoEvent =
   | { type: "upload_started" }
   | { type: "gained"; now: number; imageId: string | null; text: string; complete: boolean }
   | { type: "nothing_new"; now: number; text: string }
-  | { type: "poor"; now: number; text: string }
+  | { type: "poor"; now: number; text: string; issue?: QualityIssue }
+  /** The person acted on a correction (e.g. switched the flashlight on): reassess shortly instead of waiting it out. */
+  | { type: "acted"; now: number }
   | { type: "failed"; now: number }
   | { type: "error"; now: number; text: string }
   | { type: "removed"; imageId: string }
@@ -444,7 +461,9 @@ export function autoReducer(s: AutoState, e: AutoEvent): AutoState {
       const poor = s.poor + 1;
       return { ...s, pending: null, manual: false, poor, failures: 0, stable: 0, lastCaptureAt: e.now,
         phase: poor >= AUTO.maxPoor ? "paused" : "searching", pauseReason: poor >= AUTO.maxPoor ? "poor" : null,
-        until: e.now + AUTO.poorMs, message: { tone: "bad", text: e.text } };
+        // Time to act on the fix (longer for light), with the fix on screen the whole time.
+        until: e.now + (e.issue === "poor_lighting" || e.issue === "glare" ? AUTO.lightActMs : e.issue ? AUTO.actMs : AUTO.poorMs),
+        message: { tone: "bad", text: e.text } };
     }
     case "failed": {
       if (s.phase !== "analyzing_frame") return s;
@@ -479,6 +498,9 @@ export function autoReducer(s: AutoState, e: AutoEvent): AutoState {
     case "busy":
       if (s.phase !== "analyzing_frame" && s.phase !== "capturing") return s;
       return { ...s, phase: "searching", pending: null, manual: false, stable: 0, lastCaptureAt: e.now, until: e.now + AUTO.nothingNewMs, message: null };
+    case "acted":
+      // Only shortens a correction window that is running; never starts a capture by itself.
+      return s.phase === "searching" && s.until > e.now ? { ...s, until: Math.min(s.until, e.now + AUTO.reassessMs), hint: null, hintRun: 0, clearRun: 0 } : s;
     case "resume":
       if (s.phase !== "paused") return s;
       // A service pause lifts only after its cool-down, and never for configuration or budget problems.
@@ -512,7 +534,12 @@ function sample(s: AutoState, now: number, m: FrameMetrics): AutoState {
 
   const hint = frameHint(m, { sharpRef: s.sharpRef });
   const hintRun = hint === s.hint ? s.hintRun + 1 : 1;
-  if (hint) return { ...s, phase: "searching", prev: m, stable: 0, hint, hintRun, stuckSince: null, stabilisingSince: null, sharpRef, message };
+  if (hint) return { ...s, phase: "searching", prev: m, stable: 0, hint, hintRun, clearRun: 0, stuckSince: null, stabilisingSince: null, sharpRef, message };
+  // Hysteresis: a correction that is on screen stays until the frame has been clean for a few samples, so a
+  // borderline condition (light just at the threshold) doesn't flicker between the fix and other instructions.
+  if (s.hint && s.hintRun >= AUTO.hintSamples && s.clearRun + 1 < AUTO.hintClearSamples) {
+    return { ...s, phase: "searching", prev: m, stable: 0, clearRun: s.clearRun + 1, sharpRef, message };
+  }
 
   const novel = s.retake || [...s.accepted.map((a) => a.hash), ...s.rejected].every((h) => hashDistance(h, m.hash) >= AUTO.novelty);
   if (!novel) return { ...s, phase: "product_detected", prev: m, stable: 0, hint: null, hintRun: 0, stuckSince: s.stuckSince ?? now, stabilisingSince: null, sharpRef, message };

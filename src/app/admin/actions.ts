@@ -15,8 +15,8 @@ import { adminErrorMessage, requireAdmin, requireStaff, StaffFacingError, type S
 import { auth } from "@/lib/server/auth";
 import { asUser, type Tx } from "@/lib/server/db";
 import { storage } from "@/lib/server/storage";
-import { checkReference, consistencyFor, photoFingerprint, referencePhotos, saveCheck, verifyReading } from "@/lib/server/reference-ai";
-import { aiServiceStatus } from "@/lib/server/ai-guard";
+import { checkReference, consistencyFor, currentFingerprint, saveCheck, verifyReading } from "@/lib/server/reference-ai";
+import { adminAiStatus } from "@/lib/server/ai-guard";
 import { validGtin } from "@/lib/references/extraction";
 
 /**
@@ -271,7 +271,7 @@ export async function addProduct(fd: FormData) {
     // reference's consistency check — an observation stored apart from the confirmed details, so the photos aren't
     // sent again. A reading of other photos is simply ignored.
     const reading = verifyReading(s(fd, "aiReading"), staff.userId);
-    if (reading && reading.f === photoFingerprint(await referencePhotos(tx, refId))) {
+    if (reading && reading.f === await currentFingerprint(tx, refId)) {
       await saveCheck(tx, refId, { fingerprint: reading.f, extraction: reading.x, at: new Date(reading.at).toISOString(), by: staff.userId, model: reading.m, source: "registration" });
     }
     return { back: `/admin/variants/${v.id}`, msg: "Product saved. Its reference is Pending — check the photos, then verify it." };
@@ -641,14 +641,20 @@ export async function reviewReference(fd: FormData) {
         throw new StaffFacingError(`These photos don't match the product details. ${what} Correct the product details or replace the photos, then check again.`);
       }
       if (!c.check || c.stale) {
-        const manual = s(fd, "manualCheck") === "confirmed";
-        const service = manual ? await aiServiceStatus().catch(() => ({ state: "unavailable" as const })) : null;
-        if (!manual || service?.state === "available") {
-          throw new StaffFacingError(c.stale ? "The photos changed since they were checked. Check them against the product details again before verifying."
-            : "Check the photos against the product details before verifying.");
+        // Phase 33: without a current AI reading (never checked, photos changed, AI limit reached, outage, timeout or a
+        // failed read), staff can still approve — but only by explicitly confirming their own field-by-field comparison.
+        // It is recorded as a MANUAL comparison (who, when, which exact photos, why no AI reading was used); no AI check
+        // is ever recorded for it. A current conflicting reading (above) still blocks: correct the details first.
+        if (s(fd, "manualCheck") !== "confirmed") {
+          throw new StaffFacingError(c.stale ? "The photos changed since they were checked. Check them again, or confirm you compared every detail yourself."
+            : "Check the photos against the product details, or confirm you compared every detail yourself.");
         }
+        const service = await adminAiStatus().catch(() => ({ state: "unavailable" as const, diag: null }));
         await tx`insert into public.reference_feature_values (reference_id, feature_key, value)
-                 values (${d.id}, 'manual_consistency_check', ${tx.json({ by: staff.userId, at: new Date().toISOString(), fingerprint: photoFingerprint(await referencePhotos(tx, d.id)) })})`;
+                 values (${d.id}, 'manual_consistency_check', ${tx.json({
+                   by: staff.userId, at: new Date().toISOString(), fingerprint: await currentFingerprint(tx, d.id),
+                   aiCheck: c.stale ? "stale" : "none", aiService: service.state, method: "manual"
+                 })})`;
       }
       // A reference saved without a (trusted) source can't be verified as it stands — the database guard refuses it.
       // Staff may state the trusted source as part of verifying; it is recorded as a new source row (audited) in the

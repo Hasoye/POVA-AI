@@ -70,6 +70,21 @@
 .found .foundNone::before { content: "–"; color: var(--muted-2); }
 .found .foundWarn { color: var(--red); }
 .found .foundWarn::before { content: "!"; color: var(--red); font-weight: 600; }
+/* Phase 33: seen but not read (unclear / partly visible) — never shown as captured. */
+.found .foundPartial { color: var(--amber); }
+.found .foundPartial::before { content: "?"; color: var(--amber); font-weight: 600; }
+.foundValue { color: #2b2929; overflow-wrap: anywhere; }
+.slotNote { font-size: 12px; color: var(--amber); line-height: 1.4; }
+.inlineLink { background: none; border: 0; padding: 0; color: var(--purple); font: inherit; text-decoration: underline; cursor: pointer; }
+.optionalRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.optionalLabel { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.optionalChip {
+  min-height: 36px; padding: 6px 12px; border-radius: var(--radius-pill); border: 1px dashed var(--purple-200); background: #fff;
+  color: var(--purple); font-size: 12px; cursor: pointer;
+}
+.optionalChip:hover:not(:disabled) { background: var(--purple-50); }
+.optionalChip:disabled { opacity: 0.5; }
+.optionalChip:focus-visible, .inlineLink:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 .viewActions { display: flex; gap: 6px; padding-top: 2px; }
 .viewActions button {
   display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: #fff; border-radius: var(--radius-pill);

@@ -65,16 +65,18 @@
 .notice svg { flex-shrink: 0; }
 
 /* Summary card */
-.summary { background: var(--surface-2); border-radius: var(--radius-lg); padding: 32px; display: flex; flex-direction: column; gap: 32px; }
+.summary { text-align: left; align-self: stretch; background: var(--surface-2); border-radius: var(--radius-lg); padding: 32px; display: flex; flex-direction: column; gap: 32px; }
 .group { display: flex; flex-direction: column; gap: 20px; }
 .groupTitle { font-family: var(--serif); font-weight: 500; font-size: 17px; letter-spacing: -0.34px; display: flex; align-items: center; gap: 8px; color: #000; }
 .badge { background: var(--purple); color: #fff; border-radius: var(--radius-pill); padding: 3px 9px; font-family: var(--sans); font-weight: 500; font-size: 12px; letter-spacing: 0; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
 .list li { display: flex; gap: 14px; font-size: 14px; line-height: 1.45; color: #3d3a3a; letter-spacing: -0.28px; }
-.list li svg { flex-shrink: 0; margin-top: 1px; }
+/* Icons sit on the first text line (line box = 1.45em); text is always left-aligned, also inside centred page heads. */
+.list li svg { flex-shrink: 0; margin-top: max(0px, calc((1.45em - 16px) / 2)); }
+.list li > span { min-width: 0; text-align: left; }
 .listMuted li { color: var(--muted); }
 .listMutedItem { color: var(--muted); }
-.ring { width: 12px; height: 12px; border-radius: 12px; border: 1.5px solid #c9c9cf; flex-shrink: 0; margin: 3px 2px 0; }
+.ring { width: 12px; height: 12px; border-radius: 12px; border: 1.5px solid #c9c9cf; flex-shrink: 0; margin: calc((1.45em - 12px) / 2) 2px 0; }
 .detail { color: var(--muted); font-size: 13px; display: block; margin-top: 2px; }
 .para { color: var(--muted); font-size: 16px; line-height: 1.6; letter-spacing: -0.32px; }
 .means { display: flex; gap: 14px; color: var(--muted); font-size: 16px; line-height: 1.6; letter-spacing: -0.32px; align-items: flex-start; }

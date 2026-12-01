@@ -426,12 +426,16 @@ test("mobile: repeated poor captures pause auto-capture and open the retry sheet
     json.items = json.items.map((i) => ({ ...i, captured: false }));
     json.sufficient = false;
     await route.fulfill({ response: res, json });
-  }, { times: 2 });
+  }, { times: 3 });
   await startScan(page);
   await expect(guidance(page)).toHaveText("Tilt the product slightly");
   await expect(page.getByTestId("retry-sheet")).toHaveCount(0); // one poor photo: the pill is enough
-  const sheet = page.getByTestId("retry-sheet"); // the second poor photo (taken automatically) pauses auto-capture
-  await expect(sheet).toBeVisible();
+  // Phase 33: each fix stays on screen long enough to act on (no modal); only the third poor photo in a row
+  // (AUTO.maxPoor, taken automatically) pauses auto-capture and opens the sheet.
+  await page.waitForTimeout(2500);
+  await expect(page.getByTestId("retry-sheet")).toHaveCount(0);
+  const sheet = page.getByTestId("retry-sheet");
+  await expect(sheet).toBeVisible({ timeout: 20_000 });
   await expect(sheet).toContainText("Please check the following before trying again");
   await expect(sheet.getByTestId("retry-items")).toContainText("Tilt the product away from lights to avoid glare");
   await expect(sheet.getByTestId("retry-items")).toContainText("Make sure all text and labels are visible");

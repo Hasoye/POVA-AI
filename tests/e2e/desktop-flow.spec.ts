@@ -19,8 +19,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
 
   await expect(page.getByTestId("upload-capture")).toBeVisible();
   await expect(page.getByText(/Side \d of \d/)).toHaveCount(0); // PRD §8: no fixed side count
-  // Empty state: compact AI checks, one contextual action, no evidence tabs, no primary barcode entry.
-  await expect(page.getByTestId("ai-checks")).toBeVisible();
+  // Empty state (Phase 33 guided upload): the global mini-check row is gone (kept only as a hidden mirror for
+  // assistive tech / tests); Front and Back are the required first slots; one contextual action.
+  await expect(page.getByTestId("ai-checks")).toBeHidden();
   await expect(page.getByTestId("next-title")).toHaveText("Start with the front");
   await expect(page.getByText("The side with the brand and product name helps us identify it.")).toHaveCount(0);
   const [h1Size, subSize] = await Promise.all([
@@ -38,7 +39,7 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await page.screenshot({ path: "test-results/screens/desktop-upload-empty.png", fullPage: true });
 
   await page.getByTestId("file-input").setInputFiles(PHOTO);
-  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeAttached();
   await expect(page.getByTestId("verify-now")).toHaveCount(0); // not enough evidence yet
   await expect(page.getByTestId("next-title")).toHaveText(/^Next: Back of the/); // asks for the exact next view
   await expect(page.getByText("We need the barcode and manufacturer details.")).toBeVisible();
@@ -46,7 +47,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   // Needed-next slot uses the same upload icon as every other upload action (no dotted circle).
   await expect(page.locator('[data-testid="slot-upload-icon"] img[src*="upload-purple"]')).toHaveCount(1);
   await expect(page.getByTestId("replace-view").first().locator('img[src*="upload-purple"]')).toHaveCount(1);
-  await expect(page.locator('[data-testid="view-card"][data-view="front"]')).toContainText("Product identified");
+  // Phase 33: each photo has its own card with what was actually read from it; Back is the required slot shown next.
+  await expect(page.locator('[data-testid="view-card"][data-view="front"] [data-testid="view-details"] [data-state="read"]').first()).toBeVisible();
+  await expect(page.getByTestId("slot-back")).toBeVisible();
   await page.screenshot({ path: "test-results/screens/desktop-upload-front.png", fullPage: true });
 
   // Gallery regression: the SAME front uploaded again is recognised as the front — never as the back.
@@ -62,7 +65,7 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
 
   await page.getByTestId("file-input").setInputFiles(BACK);
   await expect(page.getByTestId("view-card")).toHaveCount(2); // every view stays visible
-  await expect(page.locator('[data-testid="view-card"][data-view="back"]')).toContainText("Barcode read");
+  await expect(page.locator('[data-testid="view-card"][data-view="back"] [data-detail="barcode"][data-state="read"]')).toBeVisible();
   await expect(page.locator('[data-surface="back"][data-captured="true"]')).toBeAttached(); // internal state (never shown)
   await expect(page.getByText(/Identified: Demo Dairy Yoghurt Drink/)).toBeVisible();
   // Ready state: only a full-width Verify now — no success banner or extra copy.
@@ -93,7 +96,7 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   // Remove the back: evidence and guidance are recalculated.
   await page.locator('[data-testid="view-card"][data-view="back"]').getByTestId("remove-view").click();
   await expect(page.getByTestId("view-card")).toHaveCount(1);
-  await expect(page.locator('[data-evidence="barcode"][data-captured="false"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="barcode"][data-captured="false"]')).toBeAttached();
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expect(page.getByTestId("next-title")).toHaveText(/^Next: Back of the/);
 
@@ -202,12 +205,12 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   chooser = page.waitForEvent("filechooser");
   await barcodeCard.getByTestId("replace-view").click();
   await (await chooser).setFiles(BACK);
-  await expect(page.locator('[data-evidence="barcode"][data-captured="true"]')).toBeVisible();
+  await expect(page.locator('[data-evidence="barcode"][data-captured="true"]')).toBeAttached();
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await expect(page.getByTestId("view-card")).toHaveCount(3);
   // …and removing it re-opens the request.
-  await page.locator('[data-testid="view-card"]').filter({ hasText: "Barcode read" }).last().getByTestId("remove-view").click();
-  await expect(page.locator('[data-evidence="barcode"][data-captured="false"]')).toBeVisible();
+  await page.locator('[data-testid="view-card"]').filter({ has: page.locator('[data-detail="barcode"][data-state="read"]') }).last().getByTestId("remove-view").click();
+  await expect(page.locator('[data-evidence="barcode"][data-captured="false"]')).toBeAttached();
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
   await expectNoManualBarcodeEntry(page);
@@ -270,9 +273,8 @@ test("desktop: barcode read from a photo belongs to another product → Major Mi
 test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ page }) => {
   await page.goto("/scan");
   await page.getByTestId("file-input").setInputFiles(await solidPng(page, "#050505", "dark.png"));
-  // Retry card: a fixable issue with a checklist based on what actually failed.
-  await expect(page.getByTestId("retry-card")).toContainText("Please check the following before trying again");
-  await expect(page.getByTestId("retry-items")).toContainText("Use clear, well-lit photos");
+  // Phase 33: one status, one explanation, one action — in the photo's own card (no separate retry checklist).
+  await expect(page.getByTestId("retry-card")).toHaveCount(0);
   await expect(page.getByTestId("next-action")).toHaveText(/Retry image/);
   await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Move somewhere brighter.");
   await page.screenshot({ path: "test-results/screens/desktop-retry-card.png", fullPage: true });

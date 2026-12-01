@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
 import { CATEGORY_LABEL, label, productReadiness, referenceCompleteness } from "@/lib/admin/presentation";
@@ -115,7 +116,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
                           {staff.isAdmin && (
                             <form action={setVariantSupported}>
                               <input type="hidden" name="id" value={v.id} /><input type="hidden" name="supported" value={String(!v.is_supported)} /><input type="hidden" name="back" value="/admin/catalogue" />
-                              <button className={styles.btnLink} data-testid="product-toggle-scanning">{v.is_supported ? "Disable" : "Enable"}</button>
+                              <PendingButton className={styles.btnLink} data-testid="product-toggle-scanning">{v.is_supported ? "Disable" : "Enable"}</PendingButton>
                             </form>
                           )}
                           {staff.isAdmin && <DeleteProductButton variantId={v.id} name={`${v.brand} ${v.product}`} />}
@@ -139,7 +140,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
                   <span><strong className={styles.rowTitle}>{m.name}</strong><span className={styles.muted}> · {m.products} {m.products === 1 ? "product" : "products"}</span></span>
                   <span className={styles.inline}>
                     <StatusBadge label={m.is_verified ? "Verified manufacturer" : "Not verified"} tone={m.is_verified ? "good" : "neutral"} />
-                    {staff.isAdmin && <form action={setManufacturerVerified}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="verified" value={String(!m.is_verified)} /><button className={styles.btnGhost}>{m.is_verified ? "Remove verification" : "Mark verified"}</button></form>}
+                    {staff.isAdmin && <form action={setManufacturerVerified}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="verified" value={String(!m.is_verified)} /><PendingButton className={styles.btnGhost}>{m.is_verified ? "Remove verification" : "Mark verified"}</PendingButton></form>}
                   </span>
                 </li>
               ))}

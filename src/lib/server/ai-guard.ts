@@ -305,6 +305,32 @@ export async function aiServiceStatus(): Promise<{ state: AiServiceState; diag: 
   return { state: "available", diag: null, retryAfterSeconds: null };
 }
 
+/**
+ * Whether an administrator's photo reading could run right now (Phase 33): the service state above PLUS the limits an
+ * admin read is held to (per-minute, the day's limit minus the verification reserve, and the admin daily limit).
+ * Read-only — reserves nothing and sends nothing. Lets admin pages say "AI check unavailable" up front instead of
+ * offering a check that would be refused. The limits themselves are unchanged.
+ */
+export async function adminAiStatus(): Promise<{ state: AiServiceState; diag: string | null }> {
+  const pre = await preflight().catch(() => ({ status: "unknown", diag: "AI-NET" }) as PreflightResult);
+  const c = currentCircuit();
+  if (c.open && Date.now() < c.until) {
+    const kind = c.reason?.kind;
+    return { state: kind === "config" ? "unavailable" : kind === "rate_limit" ? "limited" : "paused", diag: c.reason?.diag ?? pre.diag };
+  }
+  const limits = aiLimits();
+  // One statement (one round trip) for the three counters an admin read is held to.
+  const [u] = await asService((tx) => tx<{ minute: number; day: number; admin: number }[]>`
+    select
+      coalesce((select sum(hits) from public.rate_limits where bucket = ${GEN} and window_start > now() - interval '60 seconds'), 0)::int as minute,
+      coalesce((select sum(hits) from public.rate_limits where bucket = ${GEN} and window_start >= date_trunc('day', now(), 'UTC')), 0)::int as day,
+      coalesce((select sum(hits) from public.rate_limits where bucket = ${ADMIN} and window_start = date_trunc('day', now(), 'UTC')), 0)::int as admin`);
+  if ((u?.admin ?? 0) >= limits.adminPerDay) return { state: "limited", diag: "AI-BUDGET-ADMIN" };
+  if ((u?.day ?? 0) >= limits.perDay - limits.verifyReserve) return { state: "limited", diag: "AI-BUDGET-DAY" };
+  if ((u?.minute ?? 0) >= limits.perMinute) return { state: "limited", diag: "AI-BUDGET-MINUTE" };
+  return { state: "available", diag: null };
+}
+
 export async function aiUsageReport() {
   const env = serverEnv();
   const limits = aiLimits();

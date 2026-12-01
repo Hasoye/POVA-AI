@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PendingButton } from "@/app/admin/PendingButton";
 import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/server/admin";
 import { asUser } from "@/lib/server/db";
@@ -16,9 +17,9 @@ import { ReferenceFields } from "../../../ReferenceFields";
 import { ReferenceMedia, type RefAsset, type RefProvenance } from "../../../ReferenceMedia";
 import { ReviewControls } from "../../../ReviewControls";
 import { ConsistencyPanel } from "../../../ConsistencyPanel";
-import { consistencyFor } from "@/lib/server/reference-ai";
-import { aiServiceStatus } from "@/lib/server/ai-guard";
-import type { ConsistencyReport } from "@/lib/references/consistency";
+import { consistencyFor, correctionsFor } from "@/lib/server/reference-ai";
+import { adminAiStatus } from "@/lib/server/ai-guard";
+import type { ConsistencyReport, CorrectableField, Correction } from "@/lib/references/consistency";
 import { SubmitButton, UploadForm } from "../../../UploadForm";
 import styles from "../../../admin.module.css";
 
@@ -38,7 +39,7 @@ function currentVersion(versions: Version[]): Version | undefined {
 }
 
 /** Open product (route /admin/variants/[id]): the product, its current packaging reference, then its packaging versions. */
-export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Awaited<SP> & { edit?: string }> }) {
+export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Awaited<SP> & { edit?: string; fix?: string }> }) {
   const { id } = await params;
   if (!UUID_RE.test(id)) notFound();
   const staff = await requireStaff();
@@ -67,17 +68,24 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   });
   if (!d) notFound();
   // Photo check for references awaiting approval (stored AI reading vs the CURRENT details; reads no new AI request).
+  // Only needed when something awaits approval; started now so it runs alongside the photo-check reads.
+  const aiStatus = d.refs.some((x) => OPEN.has(x.status)) ? adminAiStatus().catch(() => ({ state: "unavailable" as const })) : Promise.resolve({ state: "available" as const });
   const checks = new Map<string, { report: ConsistencyReport | null; stale: boolean; checked: boolean }>();
   await asUser(staff.userId, async (tx) => {
-    for (const r of d.refs.filter((x) => OPEN.has(x.status))) {
+    // All references at once (queries pipeline on the one connection) instead of one after another.
+    await Promise.all(d.refs.filter((x) => OPEN.has(x.status)).map(async (r) => {
       const c = await consistencyFor(tx, r.id);
       checks.set(r.id, { report: c.report, stale: c.stale, checked: !!c.check });
-    }
+    }));
   });
-  const aiAvailable = (await aiServiceStatus().catch(() => ({ state: "unavailable" }))).state === "available";
+  const aiAvailable = (await aiStatus).state === "available";
   const sp = await searchParams;
   const back = `/admin/variants/${id}`;
   const editing = staff.isAdmin && sp.edit === "1";
+  // "Correct the product details": pre-fill the edit form from the stored photo reading of one of THIS product's
+  // references (no AI request, nothing saved until the administrator saves the form).
+  const fixId = editing && typeof sp.fix === "string" && d.refs.some((r) => r.id === sp.fix) ? sp.fix : null;
+  const fix = fixId ? await asUser(staff.userId, (tx) => correctionsFor(tx, fixId)) : null;
   const v = d.variant;
 
   const openRefs = d.refs.filter((r) => OPEN.has(r.status));
@@ -101,14 +109,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <StatusBadge label={ready.label} tone={ready.tone} testId="product-status" />
           {staff.isAdmin && (
             <form action={setVariantSupported}><input type="hidden" name="id" value={id} /><input type="hidden" name="supported" value={String(!v.is_supported)} />
-              <button className={styles.btnGhost} data-testid="toggle-scanning">{v.is_supported ? "Disable scanning" : "Enable scanning"}</button></form>
+              <PendingButton className={styles.btnGhost} data-testid="toggle-scanning">{v.is_supported ? "Disable scanning" : "Enable scanning"}</PendingButton></form>
           )}
           {staff.isAdmin && !editing && <Link href={`${back}?edit=1`} className={styles.btn} data-testid="edit-product">Edit product</Link>}
         </div>
       </header>
       <Flash sp={sp} />
 
-      {editing && <EditProduct variantId={id} v={v} r={currentRefs[0]} />}
+      {editing && <EditProduct variantId={id} v={v} r={currentRefs[0]} fix={fix} />}
 
       <section className={styles.panel} aria-label="Current packaging reference" data-testid="current-reference">
         <div className={styles.sectionHead}>
@@ -158,7 +166,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                         <td className={styles.cellAction}>
                           <form action={updatePackagingVersionState} className={styles.inline}><input type="hidden" name="id" value={pv.id} /><input type="hidden" name="variantId" value={id} />
                             <select name="state" defaultValue={pv.state} className={styles.select} aria-label={`Status of ${pv.label}`}>{STATES.map((s) => <option key={s} value={s}>{label(VERSION_STATE_LABEL, s)}</option>)}</select>
-                            <button className={styles.btnGhost}>Update</button></form>
+                            <PendingButton className={styles.btnGhost}>Update</PendingButton></form>
                         </td>
                       )}
                     </tr>
@@ -195,7 +203,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             <input type="hidden" name="variantId" value={id} />
             <label className={styles.field}>Kind<select name="kind" className={styles.select}>{["gtin", "ean13", "ean8", "upc", "other"].map((k) => <option key={k} value={k}>{k.toUpperCase()}</option>)}</select></label>
             <label className={styles.field}>Value<input name="value" className={styles.input} required /></label>
-            <button className={styles.btnGhost}>Add barcode number</button>
+            <PendingButton className={styles.btnGhost}>Add barcode number</PendingButton>
           </form>
         )}
         {d.features.length > 0 && (
@@ -207,7 +215,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <label className={styles.field}>Feature key<input name="key" className={styles.input} required placeholder="manufacturer_address" pattern="[a-z_]{2,48}" /></label>
           <label className={styles.field}>Applies to<select name="packagingVersionId" className={styles.select}><option value="">All versions</option>{d.versions.map((pv) => <option key={pv.id} value={pv.id}>{pv.label}</option>)}</select></label>
           <label className={styles.field}>Value (text or JSON)<input name="value" className={styles.input} required /></label>
-          <button className={styles.btnGhost}>Add feature</button>
+          <PendingButton className={styles.btnGhost}>Add feature</PendingButton>
         </form>
       </TechnicalDetails>
     </>
@@ -251,7 +259,7 @@ function ReferenceCard({ r, back, check, aiAvailable, isAdmin }: { r: Ref; back:
         </details>
       )}
       {open && check && (
-        <ConsistencyPanel referenceId={r.id} back={back} editHref={`${back}?edit=1`} report={check.report} stale={check.stale} checked={check.checked} isAdmin={isAdmin} />
+        <ConsistencyPanel referenceId={r.id} back={back} editHref={`${back}?edit=1&fix=${r.id}`} report={check.report} stale={check.stale} checked={check.checked} isAdmin={isAdmin} aiAvailable={aiAvailable} />
       )}
       {open && (
         <div className={styles.cardFoot}>
@@ -265,11 +273,15 @@ function ReferenceCard({ r, back, check, aiAvailable, isAdmin }: { r: Ref; back:
 
 
 /** Edit product: the Add product form, prefilled. Photos already attached are kept unless replaced in their slot. */
-function EditProduct({ variantId, v, r }: {
+function EditProduct({ variantId, v, r, fix }: {
   variantId: string;
   v: { brand: string; product: string; name: string; net_content: string; region: string | null; category: string; manufacturer: string };
   r?: Ref;
+  fix?: { state: "none" | "stale" | "ready"; corrections: Correction[] } | null;
 }) {
+  const fixed = new Map((fix?.state === "ready" ? fix.corrections : []).map((c) => [c.field, c]));
+  const val = (f: CorrectableField, current: string) => fixed.get(f)?.value ?? current;
+  const was = (f: CorrectableField) => fixed.has(f) ? <span className={styles.corrected} data-testid={`corrected-${f}`}>Corrected from photos{fixed.get(f)?.was ? ` (was ${fixed.get(f)?.was})` : ""}</span> : null;
   const photos: Record<string, string> = {};
   for (const a of r?.assets ?? []) if (a.view && !photos[a.view]) photos[a.view] = imgUrl("reference-assets", a.path);
   const proof = r?.provenance[0] ? imgUrl("reference-provenance", r.provenance[0].path) : null;
@@ -277,22 +289,31 @@ function EditProduct({ variantId, v, r }: {
   return (
     <section className={styles.panel} aria-label="Edit product" data-testid="edit-product-form">
       <div className={styles.sectionHead}><h2 className={styles.h2}>Edit product</h2></div>
+      {fix && (
+        <p className={fix.state === "ready" && fixed.size ? styles.correctedNote : styles.hint} role="status" data-testid="correction-note">
+          {fix.state === "stale" ? "The photos changed since they were read — check them again to get corrections."
+            : fix.state === "none" ? "These photos haven't been read yet — check them first to get corrections."
+            : fixed.size ? `Updated from the photos: ${[...fixed.values()].map((c) => c.label).join(", ")}. Review, then save — nothing is saved yet.`
+            : "The photo reading has no clear correction for the editable details. Check the photos yourself."}
+        </p>
+      )}
       <UploadForm action={updateProduct} className={styles.formStack} testId="edit-form">
         <input type="hidden" name="variantId" value={variantId} />
         {r && <input type="hidden" name="refId" value={r.id} />}
         <fieldset className={styles.formBlock}>
           <legend>Product</legend>
           <div className={styles.form}>
-            <ProductNameFields defaultName={`${v.brand} ${v.product} ${v.net_content}`} defaultBrand={v.brand} defaultSize={v.net_content} />
+            <ProductNameFields defaultName={val("productName", `${v.brand} ${v.product} ${v.net_content}`)} defaultBrand={val("brand", v.brand)} defaultSize={val("size", v.net_content)}
+              marks={{ name: was("productName"), brand: was("brand"), size: was("size") }} />
             <label className={styles.field}>Category
               <select name="category" className={styles.select} required defaultValue={v.category} data-testid="edit-category">
                 {Object.keys(CATEGORY_LABEL).map((c) => <option key={c} value={c}>{label(CATEGORY_LABEL, c)}</option>)}
               </select></label>
-            <label className={styles.field}>Manufacturer
-              <input name="manufacturer" type="text" className={styles.input} required minLength={2} maxLength={160} autoComplete="off" placeholder="Enter manufacturer" defaultValue={v.manufacturer} data-testid="edit-manufacturer" /></label>
+            <label className={styles.field}>Manufacturer{was("manufacturer")}
+              <input name="manufacturer" type="text" className={styles.input} required minLength={2} maxLength={160} autoComplete="off" placeholder="Enter manufacturer" defaultValue={val("manufacturer", v.manufacturer)} data-testid="edit-manufacturer" data-corrected={fixed.has("manufacturer") || undefined} /></label>
             <label className={styles.field}>Market · optional<input name="market" className={styles.input} maxLength={60} defaultValue={v.region ?? ""} data-testid="edit-market" /></label>
-            <label className={styles.field}>Variant / flavour · optional<span className={styles.hint}>Changing it reopens trusted references</span>
-              <input name="variantName" className={styles.input} maxLength={80} defaultValue={v.name === "Standard" ? "" : v.name} data-testid="edit-variant" /></label>
+            <label className={styles.field}>Variant / flavour · optional{was("variantName") ?? <span className={styles.hint}>Changing it reopens trusted references</span>}
+              <input name="variantName" className={styles.input} maxLength={80} defaultValue={val("variantName", v.name === "Standard" ? "" : v.name)} data-testid="edit-variant" data-corrected={fixed.has("variantName") || undefined} /></label>
           </div>
         </fieldset>
         {r && (

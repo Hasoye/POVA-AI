@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { compareReference, type ConsistencyReport, type RegisteredProduct } from "@/lib/references/consistency";
+import { compareReference, photoCorrections, type ConsistencyReport, type Correction, type RegisteredProduct } from "@/lib/references/consistency";
 import { ReferenceExtraction, toSuggestions, type Suggestions } from "@/lib/references/extraction";
 import type { Staff } from "./admin";
 import { ai } from "./ai";
@@ -35,7 +35,34 @@ const failure = (status: number, error: string, message: string, diag?: string):
 
 /** Fingerprint of an exact set of labelled photos (order-independent). */
 export function photoFingerprint(photos: { view: string; bytes: Uint8Array }[]): string {
-  return sha(photos.map((p) => `${p.view}:${sha(p.bytes)}`).sort().join("|"));
+  return fingerprintOf(photos.map((p) => ({ view: p.view, hash: sha(p.bytes) })));
+}
+const fingerprintOf = (photos: { view: string; hash: string }[]) => sha(photos.map((p) => `${p.view}:${p.hash}`).sort().join("|"));
+
+/**
+ * Content hash per stored photo, kept in memory (Phase 33): reference photo paths are unique (random UUID) and uploads
+ * never overwrite (upsert: false), so a path's bytes can't change. Admin pages compute the photo fingerprint of every
+ * reference awaiting approval on each render — without this they downloaded every photo again each time.
+ * Only successful reads are kept; a missing photo is looked up again next time.
+ */
+const HASH_CACHE_MAX = 4000;
+const hashByPath = new Map<string, string>();
+async function photoHash(path: string): Promise<string | null> {
+  const hit = hashByPath.get(path);
+  if (hit) return hit;
+  const bytes = await storage().get("reference-assets", path);
+  if (!bytes) return null;
+  const h = sha(bytes);
+  if (hashByPath.size >= HASH_CACHE_MAX) hashByPath.delete(hashByPath.keys().next().value as string);
+  hashByPath.set(path, h);
+  return h;
+}
+/** Same value as photoFingerprint(await referencePhotos(tx, id)), without re-downloading photos already hashed. */
+export async function currentFingerprint(tx: Tx, referenceId: string): Promise<string> {
+  const assets = await tx<{ view: string | null; storage_path: string }[]>`
+    select view, storage_path from public.reference_assets where reference_id = ${referenceId} and view is not null order by created_at`;
+  const hashes = await Promise.all(assets.map(async (a) => ({ view: a.view as string, hash: await photoHash(a.storage_path) })));
+  return fingerprintOf(hashes.filter((h): h is { view: string; hash: string } => !!h.hash && !!h.view));
 }
 
 async function read(staffId: string, all: { view: string; bytes: Uint8Array }[]): Promise<{ ok: true; extraction: ReferenceExtraction; fingerprint: string; reused: boolean } | ExtractFailure> {
@@ -149,14 +176,15 @@ export async function checkReference(tx: Tx, staff: Staff, referenceId: string):
 }
 
 export async function registeredProduct(tx: Tx, referenceId: string): Promise<RegisteredProduct | null> {
-  const [p] = await tx<{ brand: string; name: string; variant: string; net: string; manufacturer: string | null; variant_id: string }[]>`
-    select p.brand, p.name, v.name as variant, v.net_content as net, m.name as manufacturer, v.id as variant_id
+  // One query (Phase 33: the barcode numbers come with the product instead of a second round trip).
+  const [p] = await tx<{ brand: string; name: string; variant: string; net: string; manufacturer: string | null; barcodes: string[] | null }[]>`
+    select p.brand, p.name, v.name as variant, v.net_content as net, m.name as manufacturer,
+           (select array_agg(i.value order by i.value) from public.product_identifiers i where i.variant_id = v.id) as barcodes
     from public.genuine_references r join public.packaging_versions pv on pv.id = r.packaging_version_id
     join public.product_variants v on v.id = pv.variant_id join public.products p on p.id = v.product_id
     left join public.manufacturers m on m.id = p.manufacturer_id where r.id = ${referenceId}`;
   if (!p) return null;
-  const ids = await tx<{ value: string }[]>`select value from public.product_identifiers where variant_id = ${p.variant_id}`;
-  return { brand: p.brand, productName: p.name, variantName: p.variant, netContent: p.net, manufacturer: p.manufacturer, barcodes: ids.map((i) => i.value) };
+  return { brand: p.brand, productName: p.name, variantName: p.variant, netContent: p.net, manufacturer: p.manufacturer, barcodes: p.barcodes ?? [] };
 }
 
 /**
@@ -164,10 +192,22 @@ export async function registeredProduct(tx: Tx, referenceId: string): Promise<Re
  * the current product details. stale = the photos changed since they were read (a new check is needed).
  */
 export async function consistencyFor(tx: Tx, referenceId: string): Promise<{ check: StoredCheck | null; stale: boolean; report: ConsistencyReport | null; suggestions: Suggestions | null }> {
-  const check = await storedCheck(tx, referenceId);
+  // Read together (pipelined on the one connection); the fingerprint and product are only used when a check exists.
+  const [check, fp, reg] = await Promise.all([storedCheck(tx, referenceId), currentFingerprint(tx, referenceId), registeredProduct(tx, referenceId)]);
   if (!check) return { check: null, stale: false, report: null, suggestions: null };
-  const fp = photoFingerprint(await referencePhotos(tx, referenceId));
-  const reg = await registeredProduct(tx, referenceId);
   const suggestions = toSuggestions(check.extraction);
   return { check, stale: fp !== check.fingerprint, report: reg ? compareReference(reg, suggestions) : null, suggestions };
+}
+
+/**
+ * Edit-form corrections from the STORED reading of a reference's photos (Phase 33 "Correct the product details").
+ * Never sends an AI request; a reading of photos that have changed since is not used (stale).
+ */
+export async function correctionsFor(tx: Tx, referenceId: string): Promise<{ state: "none" | "stale" | "ready"; corrections: Correction[] }> {
+  const check = await storedCheck(tx, referenceId);
+  if (!check) return { state: "none", corrections: [] };
+  const [fp, reg] = await Promise.all([currentFingerprint(tx, referenceId), registeredProduct(tx, referenceId)]);
+  if (fp !== check.fingerprint) return { state: "stale", corrections: [] };
+  if (!reg) return { state: "none", corrections: [] };
+  return { state: "ready", corrections: photoCorrections(reg, compareReference(reg, toSuggestions(check.extraction))) };
 }

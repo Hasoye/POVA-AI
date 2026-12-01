@@ -1,6 +1,10 @@
 /* Dedicated mobile scanner — reference "mobile scanning flow" (Figma 158:1841 family). Camera-first: the camera
    fills the viewport; a compact bottom region holds the adaptive view checkpoints and Verify now. No page scroll. */
-.mobile { height: 100dvh; min-height: 520px; display: flex; flex-direction: column; background: #fff; overflow: hidden; }
+/* Phase 33: full screen. dvh follows Safari/Chrome toolbars as they show and hide (vh fallback); no minimum height that
+   would make short phones scroll; the camera colour behind it so no white band ever shows at the bottom. */
+.mobile { height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--camera); overflow: hidden; }
+/* Shown for the instant between tapping X and the home page (no white flash, nothing interactive). */
+.closing { position: fixed; inset: 0; background: var(--camera); z-index: 60; }
 .camera { position: relative; flex: 1 1 auto; min-height: 300px; background: var(--camera); border-radius: 0 0 24px 24px; overflow: hidden; }
 .video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .topBar { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; z-index: 3; }
@@ -95,7 +99,10 @@
 .tone_ok { color: var(--green); }
 .tone_warn { color: var(--amber); }
 .tone_bad { color: var(--red); }
-.below { flex: 0 0 auto; padding: 14px 16px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+.below { flex: 0 0 auto; padding: 14px 16px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; background: #fff; }
+/* Nothing below the camera (the usual case): it runs to the bottom edge; controls keep clear of the home indicator. */
+.cameraFull { border-radius: 0; }
+.cameraFull .controls { bottom: max(18px, calc(env(safe-area-inset-bottom) + 8px)); }
 /* Your photos (retake / remove) — a compact manager, not package-side tabs */
 .photosBtn {
   position: absolute; right: 0; width: 44px; height: 44px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.9); padding: 0;

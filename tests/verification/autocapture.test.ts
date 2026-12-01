@@ -194,18 +194,26 @@ describe("hands-free capture state machine", () => {
     expect(autoInstruction(shaken, "x", T + 1200).text).toBe("Keep still for a moment");
   });
 
-  it("a poor photo from the server gives its fix; two in a row pause auto-capture (retry / manual shutter stay)", () => {
+  it("a poor photo from the server gives its fix; repeated poor photos (AUTO.maxPoor) pause auto-capture (retry / manual shutter stay)", () => {
     let s = captureAt(started(), FRONT, T);
-    s = autoReducer(s, { type: "poor", now: T + 2000, text: ISSUE_TEXT.poor_lighting });
+    s = autoReducer(s, { type: "poor", now: T + 2000, text: ISSUE_TEXT.poor_lighting, issue: "poor_lighting" });
     expect(ISSUE_TEXT.blur).toBe("We need a clearer photo — keep still for a moment");
     expect(ISSUE_TEXT.glare).toBe("Tilt the product slightly");
     expect(s.phase).toBe("searching");
     expect(autoInstruction(s, "x", T + 2100).text).toBe("Move somewhere brighter");
     // Poor results don't block the same view (fix the light and hold it again).
-    s = captureAt(s, FRONT, T + 2000 + AUTO.poorMs);
-    s = autoReducer(s, { type: "poor", now: T + 6000, text: ISSUE_TEXT.glare });
+    // Phase 33: the light fix stays on screen with no capture for the act window (time to find light / the flashlight).
+    expect(run(samples(FRONT, T + 2000 + AUTO.poorMs, 4), s).phase).not.toBe("capturing");
+    let t = T + 2000 + AUTO.lightActMs;
+    for (let i = 1; i < AUTO.maxPoor; i++) {
+      s = captureAt(s, FRONT, t);
+      expect(s.phase).toBe("analyzing_frame");
+      t += 1000;
+      s = autoReducer(s, { type: "poor", now: t, text: ISSUE_TEXT.glare, issue: "glare" });
+      t += AUTO.lightActMs;
+    }
     expect(s).toMatchObject({ phase: "paused", pauseReason: "poor" });
-    expect(run(samples(BACK, T + 9000, 10), s).phase).toBe("paused");
+    expect(run(samples(BACK, t + 9000, 10), s).phase).toBe("paused");
     expect(autoReducer(s, { type: "manual" }).phase).toBe("capturing"); // manual fallback still works
     expect(autoReducer(s, { type: "resume" }).phase).toBe("searching");
   });
@@ -339,5 +347,47 @@ describe("AI service failures stop the scanner (real-device incident: 10 photos 
     const s = autoReducer(captureAt(started(), FRONT, T), { type: "busy", now: T + 2000 });
     expect(s).toMatchObject({ phase: "searching", failures: 0, poor: 0 });
     expect(run(samples(FRONT, T + 2000, 4), s).phase).not.toBe("capturing"); // cool-down first
+  });
+});
+
+describe("Phase 33 — guidance persistence (time to act, hysteresis, reassessment)", () => {
+  const DARK = frame(() => 20);
+  it("a lighting fix from the server stays (no capture, no 'Checking…') for the light act window, then reassesses", () => {
+    let s = captureAt(started(), FRONT, T);
+    s = autoReducer(s, { type: "poor", now: T + 1000, text: ISSUE_TEXT.poor_lighting, issue: "poor_lighting" });
+    const mid = run(samples(FRONT, T + 1000 + AUTO.poorMs, 3), s);
+    expect(mid.phase).not.toBe("capturing");
+    expect(autoInstruction(mid, "Show the back", T + 1000 + AUTO.lightActMs - 100).text).toBe(ISSUE_TEXT.poor_lighting);
+    // After the window the same steady view is captured again (reassessed) — no extra waiting.
+    const after = run(samples(FRONT, T + 1000 + AUTO.lightActMs, AUTO.stableSamples + 1), s);
+    expect(after.phase).toBe("capturing");
+    expect(AUTO.lightActMs).toBeLessThanOrEqual(5000); // no arbitrary long waits
+  });
+  it("other fixes get the shorter act window; acting on the fix (flashlight on) reassesses after AUTO.reassessMs", () => {
+    let s = captureAt(started(), FRONT, T);
+    s = autoReducer(s, { type: "poor", now: T + 1000, text: ISSUE_TEXT.blur, issue: "blur" });
+    expect(s.until).toBe(T + 1000 + AUTO.actMs);
+    let l = captureAt(started(), FRONT, T);
+    l = autoReducer(l, { type: "poor", now: T + 1000, text: ISSUE_TEXT.poor_lighting, issue: "poor_lighting" });
+    const acted = autoReducer(l, { type: "acted", now: T + 1500 });
+    expect(acted.until).toBe(T + 1500 + AUTO.reassessMs);
+    expect(acted.phase).toBe("searching"); // acting never captures by itself
+    // Outside a running window "acted" changes nothing.
+    const idle = started();
+    expect(autoReducer(idle, { type: "acted", now: T })).toBe(idle);
+  });
+  it("hysteresis: a shown on-device fix stays until the frame is clean for AUTO.hintClearSamples samples (no flicker)", () => {
+    let s = run(samples(DARK, T, AUTO.hintSamples), started());
+    expect(autoInstruction(s, "next", T + 1000).text).toBe(autoInstruction(s, "next", T + 1000).text);
+    const shown = autoInstruction(s, "next", T + 1000).text;
+    expect(shown).not.toBe("next");
+    // One clean sample, then dark again: the fix never disappears in between.
+    s = run(samples(FRONT, T + 1000, 1), s);
+    expect(autoInstruction(s, "next", T + 1200).text).toBe(shown);
+    s = run(samples(DARK, T + 1400, 1), s);
+    expect(autoInstruction(s, "next", T + 1500).text).toBe(shown);
+    // Clean for long enough: the fix gives way.
+    s = run(samples(FRONT, T + 2000, AUTO.hintClearSamples + AUTO.stableSamples + 1), s);
+    expect(autoInstruction(s, "next", T + 5000).text).not.toBe(shown);
   });
 });

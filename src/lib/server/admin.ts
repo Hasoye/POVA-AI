@@ -1,5 +1,6 @@
 import "server-only";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { auth } from "./auth";
 import { asUser, db } from "./db";
 
@@ -15,7 +16,12 @@ export interface Staff {
   email: string | null;
 }
 
-export async function currentStaff(): Promise<Staff | null> {
+/**
+ * Phase 33: memoised per request (React cache) — the admin layout, the page and any nested server component each ask
+ * for the staff member; the session is validated with the auth provider and the roles read ONCE per request instead of
+ * once per caller. Nothing is shared between requests, and every request still validates the session itself.
+ */
+export const currentStaff = cache(async (): Promise<Staff | null> => {
   const userId = await auth().currentUserId();
   if (!userId) return null;
   const roles = await asUser(userId, (tx) => tx<{ role: string }[]>`select role::text as role from public.user_roles where user_id = ${userId}`);
@@ -24,7 +30,7 @@ export async function currentStaff(): Promise<Staff | null> {
   if (!isAdmin && !isReviewer) return null;
   const [u] = await db()<{ email: string | null }[]>`select email from auth.users where id = ${userId}`;
   return { userId, isAdmin, isReviewer, email: u?.email ?? null };
-}
+});
 
 export async function requireStaff(): Promise<Staff> {
   const s = await currentStaff();

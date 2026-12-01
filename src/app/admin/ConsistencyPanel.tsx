@@ -1,4 +1,5 @@
 import type { ConsistencyReport } from "@/lib/references/consistency";
+import { PendingButton } from "./PendingButton";
 import { checkReferenceConsistency } from "./actions";
 import styles from "./admin.module.css";
 
@@ -9,15 +10,19 @@ const STATE_LABEL = { consistent: "Matches", conflict: "Doesn't match", uncertai
  * Shows each detail with its evidence, and how to fix a mismatch (correct the details, or replace the photos).
  * The check never approves anything: verification stays a deliberate admin action, refused while a conflict remains.
  */
-export function ConsistencyPanel({ referenceId, back, editHref, report, stale, checked, isAdmin }: {
+export function ConsistencyPanel({ referenceId, back, editHref, report, stale, checked, isAdmin, aiAvailable = true }: {
   referenceId: string; back: string; editHref: string; report: ConsistencyReport | null; stale: boolean; checked: boolean; isAdmin: boolean;
+  /** Whether an AI photo reading could run now (service up, admin and global limits not reached). */
+  aiAvailable?: boolean;
 }) {
+  const needsCheck = !checked || stale;
   return (
     <div className={styles.check} data-testid="consistency" data-state={!checked ? "unchecked" : stale ? "stale" : report?.summary ?? "unchecked"}>
       <div className={styles.inline}>
         <strong>Photo check</strong>
         <span className={styles.hint}>
-          {!checked ? "Not checked yet — compare the photos with the product details before verifying."
+          {needsCheck && !aiAvailable ? "AI check unavailable. You can review the details manually."
+            : !checked ? "Not checked yet — compare the photos with the product details before verifying."
             : stale ? "The photos changed since they were checked."
             : report?.blocked ? "Some details in the photos don't match this product."
             : report?.summary === "nothing_readable" ? "No details could be read from these photos — compare them yourself."
@@ -41,10 +46,10 @@ export function ConsistencyPanel({ referenceId, back, editHref, report, stale, c
           or replace the photos (Edit product → the photo slots) if they show another product or variant.
         </p>
       )}
-      {isAdmin && (!checked || stale) && (
+      {isAdmin && needsCheck && aiAvailable && (
         <form action={checkReferenceConsistency}>
           <input type="hidden" name="id" value={referenceId} /><input type="hidden" name="back" value={back} />
-          <button className={styles.btnGhost} data-testid="consistency-run">{stale ? "Check the new photos" : "Check photos against product details"}</button>
+          <PendingButton className={styles.btnGhost} data-testid="consistency-run" pendingLabel="Checking photos…">{stale ? "Check the new photos" : "Check photos against product details"}</PendingButton>
         </form>
       )}
     </div>
