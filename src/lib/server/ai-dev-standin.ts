@@ -26,7 +26,11 @@ import { serverEnv } from "./env";
  *     request: red = unlisted jar (front) · magenta = pouch front · cyan = fictional medicine front ·
  *     yellow = back with an unreadable barcode and a conflicting size · green = back with another product's
  *     barcode · blue = back with an unreadable barcode · orange = pouch back with no barcode printed on it ·
- *     olive = pouch back whose barcode is visible but too small · teal = that back closer, barcode legible.
+ *     olive = pouch back whose barcode is visible but too small · teal = that back closer, barcode legible ·
+ *     plum = glossy pouch FRONT with local glare (brand + name legible, net content not, glare over the barcode
+ *     area) · pale grey = a photo washed out by glare where only the pack shape is visible (nothing legible).
+ *     Phase 35: near-white pixels (reflections) are left out of the colour reading, so a solid test colour with a
+ *     white "reflection" patch still drives its path; no existing test colour contains near-white pixels.
  *  3. Anything else: an uncertain view with nothing legible (it never invents a surface or evidence).
  */
 const DEV_BARCODE = "6151100000017"; // matches supabase/seed/dev_seed.sql
@@ -156,8 +160,17 @@ export function createDevStandinProvider(appEnv: "development" | "test" | "produ
       const known = await recogniseFixture(bytes);
       if (known === "uncertain") return UNCERTAIN;
       if (known) return frameFor(known.kind, known.confidence);
-      const { channels } = await sharp(bytes).stats();
-      const [rc = 0, gc = 0, bc = 0] = channels.map((c) => c.mean);
+      // Mean colour of the non-reflection pixels (near-white = reflection, ignored; all-white keeps the plain mean).
+      const { data: px, info } = await sharp(bytes).removeAlpha().resize(200, 200, { fit: "inside" }).raw().toBuffer({ resolveWithObject: true });
+      let n = 0, rs = 0, gs = 0, bs = 0, ra = 0, ga = 0, ba = 0;
+      for (let i = 0; i + 2 < px.length; i += info.channels) {
+        const r = px[i] ?? 0, g = px[i + 1] ?? 0, b = px[i + 2] ?? 0;
+        ra += r; ga += g; ba += b;
+        if (r >= 245 && g >= 245 && b >= 245) continue;
+        n++; rs += r; gs += g; bs += b;
+      }
+      const all = px.length / info.channels || 1;
+      const [rc, gc, bc] = n ? [rs / n, gs / n, bs / n] : [ra / all, ga / all, ba / all];
       const front = (packagingType: Frame["packagingType"], observed: FrameCore["observed"]): Frame => F({
         issues: [], found: ["product_identity", "packaging"], packagingType, packagingConfidence: "high",
         surfaces: [{ surface: "front", confidence: "high", visibility: "full" }], barcode: null, observed });
@@ -173,6 +186,16 @@ export function createDevStandinProvider(appEnv: "development" | "test" | "produ
         { unclear: [{ detail: "barcode", reason: "too_small" }], suggestion: { action: "move_closer", target: "barcode" } }, "sachet_pouch");
       // Teal: the same back, closer — the barcode is now legible (recovered after guidance).
       if (near(30, 130, 130)) return back(["barcode", "manufacturer"], DEV_BARCODE, { brand: null, productName: null, netContent: null, manufacturer: "Demo Dairy Ltd" }, {}, "sachet_pouch");
+      // Plum: a glossy pouch front with LOCAL glare — brand and name legible; the net content isn't printed legibly
+      // here; glare over the barcode area. A camera frame like this is rejected (issues); an upload keeps what is legible.
+      if (near(120, 40, 90)) return F({ issues: ["glare"], found: ["product_identity", "packaging"], packagingType: "sachet_pouch", packagingConfidence: "high",
+        surfaces: [{ surface: "front", confidence: "high", visibility: "full" }], barcode: null,
+        observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: null, manufacturer: null },
+        unclear: [{ detail: "barcode", reason: "glare" }], suggestion: { action: "reduce_glare", target: "barcode" } });
+      // Pale grey: washed out by glare — the pack is there, nothing on it is legible.
+      if (near(205, 205, 210)) return F({ issues: ["glare"], found: ["packaging"], packagingType: "sachet_pouch", packagingConfidence: "low",
+        surfaces: [{ surface: "other", confidence: "low", visibility: "partial" }], barcode: null, observed: null,
+        unclear: [{ detail: "product_identity", reason: "glare" }], suggestion: { action: "reduce_glare", target: "product_identity" } });
       // Red: a product that is not in the catalogue (front).
       if (rc > gc + 60 && rc > bc + 60) return front("jar", { brand: "Unlisted Brand", productName: "Mystery Cream", netContent: "50 ml", manufacturer: null });
       // Magenta: the yoghurt drink in a flat sachet/pouch (front).

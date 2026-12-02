@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { nextView, packageForm, QUALITY_GUIDANCE, verificationEligibility, type CaptureRequest, type PackageForm, type PackagingType, type QualityIssue } from "@/lib/scan/evidence";
+import { nextView, QUALITY_GUIDANCE, verificationEligibility, type CaptureRequest, type QualityIssue } from "@/lib/scan/evidence";
 import { AiChecks } from "./AiChecks";
 import { api, ApiError, errorText, fileToJpeg, type Progress, type ScanView } from "./api";
 import { CheckIcon, CrossIcon, TrashIcon } from "../Icons";
@@ -19,20 +19,20 @@ const SLOT_KEYS: SlotKey[] = ["front", "back", "left", "right", "top", "bottom",
 const SLOTS: Record<SlotKey, { label: string; hint: CaptureRequest }> = {
   front: { label: "Front", hint: "show_front" },
   back: { label: "Back", hint: "show_back_label" },
-  left: { label: "Left side", hint: "rotate_slowly" },
-  right: { label: "Right side", hint: "rotate_slowly" },
+  left: { label: "Left", hint: "rotate_slowly" },
+  right: { label: "Right", hint: "rotate_slowly" },
   top: { label: "Top", hint: "rotate_slowly" },
   bottom: { label: "Bottom", hint: "show_bottom" },
   detail: { label: "Close-up detail", hint: "show_manufacturer_details" }
 };
-const OPTIONAL_BY_FORM: Record<PackageForm, SlotKey[]> = {
-  flat: ["detail"],
-  box: ["left", "right", "top", "bottom", "detail"],
-  round: ["top", "bottom", "detail"],
-  can: ["top", "bottom", "detail"],
-  unknown: ["left", "top", "bottom", "detail"]
-};
-const ROUND_LABEL: Partial<Record<SlotKey, string>> = { top: "Cap / top", bottom: "Base" };
+/**
+ * Phase 35: one two-column grid in a fixed order — Front, Back | Left, Right | Top, Bottom. Front and Back first; the
+ * four optional sides appear (same box, "(optional)" in the label) once a Front and a Back photo have been added. None of
+ * them is ever required: packs without such sides (a sachet) simply leave them empty, and the evidence rules decide
+ * what is enough. Other photos (a close-up the inspection asked for) follow the grid.
+ */
+const GRID: SlotKey[] = ["front", "back", "left", "right", "top", "bottom"];
+const OPTIONAL_SIDES: SlotKey[] = ["left", "right", "top", "bottom"];
 /** Without a recorded choice (e.g. after a reload): the view the photo was requested for, else what it showed. */
 function slotFromRequest(v: ScanView): SlotKey {
   if (v.request === "show_front") return "front";
@@ -46,7 +46,7 @@ function slotFromRequest(v: ScanView): SlotKey {
 /** The one upload icon used for every "add a photo" action (upload, replace, retake, needed-next slot). */
 const UploadIcon = ({ size = 20 }: { size?: number }) => <img src="/figma/upload-purple.svg" width={size} height={size} alt="" className={styles.uploadIcon} />;
 
-type Busy = { kind: "upload"; preview: string } | { kind: "replace"; id: string; preview: string } | { kind: "remove"; id: string } | null;
+type Busy = { kind: "upload"; preview: string; slot: SlotKey } | { kind: "replace"; id: string; preview: string } | { kind: "remove"; id: string } | null;
 
 const withCode = (text: string, diag: string | null) => (diag ? `${text} Code ${diag}.` : text);
 const issueText = (issues: string[]) => [...new Set(issues.map((i) => QUALITY_GUIDANCE[i as QualityIssue] ?? "Use a clearer photo."))];
@@ -111,7 +111,9 @@ export function UploadCapture(props: {
   const pendingHint = useRef<CaptureRequest | null>(null);
   const slotOf = (v: ScanView): SlotKey => slots[v.id] ?? slotFromRequest(v);
   const filled = (k: SlotKey) => views.some((v) => slotOf(v) === k);
-  const optional = OPTIONAL_BY_FORM[packageForm((progress?.packagingType ?? null) as PackagingType | null)];
+  // The optional sides appear once Front and Back photos are in — and stay while any side photo exists (a removed
+  // Front never hides, or discards, side photos already added).
+  const sidesOpen = (filled("front") && filled("back")) || OPTIONAL_SIDES.some(filled);
   const ordered = [...views].sort((a, b) => SLOT_KEYS.indexOf(slotOf(a)) - SLOT_KEYS.indexOf(slotOf(b)) || VIEW_ORDER.indexOf(a.view) - VIEW_ORDER.indexOf(b.view));
   const missingRequired = (["front", "back"] as const).filter((k) => !filled(k));
 
@@ -149,12 +151,12 @@ export function UploadCapture(props: {
     setError(null);
     let preview = "";
     let decoded = false;
-    setBusy(target ? { kind: "replace", id: target.id, preview: "" } : { kind: "upload", preview: "" }); // lock actions immediately
+    setBusy(target ? { kind: "replace", id: target.id, preview: "" } : { kind: "upload", preview: "", slot }); // lock actions immediately
     try {
       const jpeg = await fileToJpeg(file);
       decoded = true;
       preview = URL.createObjectURL(jpeg);
-      setBusy(target ? { kind: "replace", id: target.id, preview } : { kind: "upload", preview });
+      setBusy(target ? { kind: "replace", id: target.id, preview } : { kind: "upload", preview, slot });
       // Context for the reading (never evidence of what the photo shows): the view it was added for.
       const hint = chosenHint ?? target?.request ?? SLOTS[slot].hint;
       const id0 = scanId ?? (await props.ensureScan());
@@ -202,9 +204,86 @@ export function UploadCapture(props: {
   }
 
   const working = busy !== null;
-  const slotLabel = (k: SlotKey) => (packageForm((progress?.packagingType ?? null) as PackagingType | null) === "round" || packageForm((progress?.packagingType ?? null) as PackagingType | null) === "can" ? ROUND_LABEL[k] ?? SLOTS[k].label : SLOTS[k].label);
+  const slotLabel = (k: SlotKey) => SLOTS[k].label;
   // The required view to ask for next (front, then back); after both, the server's next needed detail.
   const neededRequired = missingRequired[0] ?? null;
+
+  /** An empty view box — the same box for every view; only the label differs ("Left (optional)"). */
+  function box(k: SlotKey) {
+    const required = k === "front" || k === "back";
+    const first = required && neededRequired === k;
+    return (
+      <li key={`slot-${k}`} className={`${styles.view} ${styles.slot}`} data-testid={`slot-${k}`} data-optional={!required || undefined}>
+        <button className={styles.slotBtn} onClick={() => pick(null, k)} disabled={working}
+          aria-label={required ? `Add ${slotLabel(k).toLowerCase()} photo` : `Add ${slotLabel(k).toLowerCase()} photo (optional)`}>
+          <span className={styles.slotIcon} data-testid={first ? "slot-upload-icon" : undefined}><UploadIcon size={22} /></span>
+          <span className={styles.viewLabel}>{required ? slotLabel(k) : `${slotLabel(k)} (optional)`}</span>
+          {required && <span className={styles.slotHint}>{first ? "Needed next" : "Required"}</span>}
+        </button>
+      </li>
+    );
+  }
+  function pendingCard(k: SlotKey) {
+    return (
+      <li key={`pending-${k}`} className={styles.view} aria-busy="true" data-testid="view-pending">
+        <div className={styles.thumb}>{busy?.kind === "upload" && busy.preview && <img src={busy.preview} alt="" />}<span className={styles.thumbBusy}><span className={styles.spinner} />Checking photo…</span></div>
+        <div className={styles.viewBody}><p className={styles.viewLabel}>{k === "detail" ? next?.slotLabel ?? "New view" : slotLabel(k)}</p></div>
+      </li>
+    );
+  }
+  function card(v: ScanView) {
+    const replacing = busy?.kind === "replace" && busy.id === v.id;
+    const src = replacing ? busy.preview : previews[v.id];
+    const slot = slotOf(v);
+    // The slot says what it was meant to be; the reading says what it showed.
+    const shows = v.surfaces.includes("front") ? "front" : v.surfaces.includes("back") ? "back" : null;
+    const misplaced = v.usable && (slot === "front" || slot === "back") && shows !== null && shows !== slot;
+    const details = v.details ?? [];
+    const state = v.state ?? (v.usable ? "readable" : "unusable");
+    // One concise instruction from this photo's own reading (Phase 35); older answers: the issue's own text.
+    const guidance = v.guidance ?? (v.usable ? null : issueText(v.issues)[0]?.replace(/\.$/, "") ?? null);
+    return (
+      <li key={v.id} className={`${styles.view} ${v.usable ? "" : styles.viewRetake}`} data-testid="view-card" data-view={v.view} data-slot={slot} data-usable={v.usable} data-state={state}>
+        <button className={styles.thumb} onClick={() => src && setZoom(v)} aria-label={`Preview ${slotLabel(slot)}`} disabled={!src}>
+          {src ? <img src={src} alt="" /> : replacing ? null : <span className={styles.thumbGone}>Photo added</span>}
+          {(replacing || (busy?.kind === "remove" && busy.id === v.id)) && <span className={styles.thumbBusy}><span className={styles.spinner} />{replacing ? "Checking…" : "Removing…"}</span>}
+        </button>
+        <div className={styles.viewBody}>
+          <p className={styles.viewLabel}>
+            {slotLabel(slot)}
+            {state === "unusable" ? <span className={styles.warnTag}>Unclear</span>
+              : state === "partial" ? <span className={styles.partTag} data-testid="view-partial">Partly readable</span>
+                : <span className={styles.ok}><CheckIcon size={14} /><span className="sr-only">analysed</span></span>}
+          </p>
+          {state !== "unusable" && (
+            <ul className={styles.found} data-testid="view-details">
+              {details.length
+                ? details.map((d) => (
+                  <li key={d.key} data-detail={d.key} data-state={d.state} className={d.state === "read" ? undefined : styles.foundPartial}>
+                    {d.state === "read" ? (d.value ? <>{d.label}: <span className={styles.foundValue}>{d.value}</span></> : d.label)
+                      : `${d.label} — ${d.state === "partial" ? "partly visible" : "unclear"}`}
+                  </li>
+                ))
+                : <li className={styles.foundNone}>No details read from this photo</li>}
+            </ul>
+          )}
+          {guidance && <p className={state === "unusable" ? styles.cardFix : styles.cardHint} data-testid="view-guidance">{guidance}</p>}
+          {misplaced && (
+            <p className={styles.slotNote} data-testid="view-misplaced">
+              This looks like the {shows}.{" "}
+              {!filled(shows) && <button className={styles.inlineLink} onClick={() => setSlots((p) => ({ ...p, [v.id]: shows }))} data-testid="view-reassign">Use as {shows}</button>}
+            </p>
+          )}
+          <div className={styles.viewActions}>
+            {!v.usable
+              ? <button onClick={() => pick(v)} disabled={working} data-testid={retake?.id === v.id ? "next-action" : "replace-view"}><UploadIcon size={14} />Retry image</button>
+              : <button onClick={() => pick(v)} disabled={working} data-testid="replace-view"><UploadIcon size={14} />Replace</button>}
+            <button onClick={() => void remove(v)} disabled={working} aria-label={`Remove ${slotLabel(slot)}`} title="Remove" data-testid="remove-view"><TrashIcon size={14} /><span className={styles.removeText}>Remove</span></button>
+          </div>
+        </div>
+      </li>
+    );
+  }
 
   return (
     <section className={styles.page} data-testid="upload-capture">
@@ -224,83 +303,19 @@ export function UploadCapture(props: {
         <AiChecks progress={progress} mirror />
         {progress?.productName && <p className={styles.identified}>Identified: {progress.productName}</p>}
 
-        {empty ? (
-          <div className={styles.empty}>
-            <h2 className={styles.subheading} data-testid="next-title">{next?.title ?? "Start with the front"}</h2>
-            <button className={styles.secondaryCta} onClick={() => pick(null, "front")} disabled={working} data-testid="upload-button">
-              <UploadIcon /> {next?.action ?? "Upload front view"}
-            </button>
-            <p className={styles.formats}>or drag photos here · JPEG, PNG or WebP, up to 10 MB</p>
-          </div>
-        ) : (
-          <>
-            <ul className={styles.views} aria-label="Your product views">
-              {ordered.map((v) => {
-                const replacing = busy?.kind === "replace" && busy.id === v.id;
-                const src = replacing ? busy.preview : previews[v.id];
-                const slot = slotOf(v);
-                // The slot says what it was meant to be; the reading says what it showed.
-                const shows = v.surfaces.includes("front") ? "front" : v.surfaces.includes("back") ? "back" : null;
-                const misplaced = v.usable && (slot === "front" || slot === "back") && shows !== null && shows !== slot;
-                const details = v.details ?? [];
-                return (
-                  <li key={v.id} className={`${styles.view} ${v.usable ? "" : styles.viewRetake}`} data-testid="view-card" data-view={v.view} data-slot={slot} data-usable={v.usable}>
-                    <button className={styles.thumb} onClick={() => src && setZoom(v)} aria-label={`Preview ${slotLabel(slot)}`} disabled={!src}>
-                      {src ? <img src={src} alt="" /> : replacing ? null : <span className={styles.thumbGone}>Photo added</span>}
-                      {(replacing || (busy?.kind === "remove" && busy.id === v.id)) && <span className={styles.thumbBusy}><span className={styles.spinner} />{replacing ? "Checking…" : "Removing…"}</span>}
-                    </button>
-                    <div className={styles.viewBody}>
-                      <p className={styles.viewLabel}>
-                        {slotLabel(slot)}
-                        {!v.usable ? <span className={styles.warnTag}>Unclear</span>
-                          : <span className={styles.ok}><CheckIcon size={14} /><span className="sr-only">analysed</span></span>}
-                      </p>
-                      <ul className={styles.found} data-testid="view-details">
-                        {!v.usable
-                          // One concise reason; the fix is the card's own Retry.
-                          ? issueText(v.issues).slice(0, 1).map((t) => <li key={t} className={styles.foundWarn}>{t}</li>)
-                          : details.length
-                            ? details.map((d) => (
-                              <li key={d.key} data-detail={d.key} data-state={d.state} className={d.state === "read" ? undefined : styles.foundPartial}>
-                                {d.state === "read" ? (d.value ? <>{d.label}: <span className={styles.foundValue}>{d.value}</span></> : d.label)
-                                  : `${d.label} — ${d.state === "partial" ? "partly visible" : "unclear"}`}
-                              </li>
-                            ))
-                            : <li className={styles.foundNone}>No details read from this photo</li>}
-                      </ul>
-                      {misplaced && (
-                        <p className={styles.slotNote} data-testid="view-misplaced">
-                          This looks like the {shows}.{" "}
-                          {!filled(shows) && <button className={styles.inlineLink} onClick={() => setSlots((p) => ({ ...p, [v.id]: shows }))} data-testid="view-reassign">Use as {shows}</button>}
-                        </p>
-                      )}
-                      <div className={styles.viewActions}>
-                        {!v.usable
-                          ? <button onClick={() => pick(v)} disabled={working} data-testid={retake?.id === v.id ? "next-action" : "replace-view"}><UploadIcon size={14} />Retry image</button>
-                          : <button onClick={() => pick(v)} disabled={working} data-testid="replace-view"><UploadIcon size={14} />Replace</button>}
-                        <button onClick={() => void remove(v)} disabled={working} aria-label={`Remove ${slotLabel(slot)}`} title="Remove" data-testid="remove-view"><TrashIcon size={14} /><span className={styles.removeText}>Remove</span></button>
-                      </div>
-                    </div>
-                  </li>
-                );
+        <div className={styles.work}>
+            <div className={styles.gridCol}>
+            {/* Phase 35: one two-column grid in a fixed order. Each cell is the photo's card, or the same upload box. */}
+            <ul className={styles.views} aria-label="Your product views" data-testid="view-grid">
+              {(sidesOpen ? GRID : GRID.slice(0, 2)).flatMap((k) => {
+                const here = ordered.filter((v) => slotOf(v) === k);
+                if (here.length) return here.map(card);
+                if (busy?.kind === "upload" && busy.slot === k) return [pendingCard(k)];
+                return [box(k)];
               })}
-              {busy?.kind === "upload" && (
-                <li className={styles.view} aria-busy="true">
-                  <div className={styles.thumb}>{busy.preview && <img src={busy.preview} alt="" />}<span className={styles.thumbBusy}><span className={styles.spinner} />Checking photo…</span></div>
-                  <div className={styles.viewBody}><p className={styles.viewLabel}>{neededRequired ? slotLabel(neededRequired) : next?.slotLabel ?? "New view"}</p></div>
-                </li>
-              )}
-              {/* Required views still missing — the first is the one needed next. */}
-              {busy?.kind !== "upload" && missingRequired.map((k, i) => (
-                <li key={k} className={`${styles.view} ${styles.slot}`} data-testid={`slot-${k}`}>
-                  <button className={styles.slotBtn} onClick={() => pick(null, k)} disabled={working} aria-label={`Add ${slotLabel(k).toLowerCase()} photo`}>
-                    {i === 0 && <span className={styles.slotIcon} data-testid="slot-upload-icon"><UploadIcon size={22} /></span>}
-                    {i !== 0 && <span className={styles.slotIcon}><UploadIcon size={22} /></span>}
-                    <span className={styles.viewLabel}>{slotLabel(k)}</span>
-                    <span className={styles.slotHint}>{i === 0 ? "Needed next" : "Required"}</span>
-                  </button>
-                </li>
-              ))}
+              {/* Photos outside the six views (e.g. a close-up the inspection asked for). */}
+              {ordered.filter((v) => !GRID.includes(slotOf(v))).map(card)}
+              {busy?.kind === "upload" && !GRID.includes(busy.slot) && pendingCard(busy.slot)}
               {/* Front and back in, evidence still short: the server's next needed view. */}
               {!sufficient && !retake && !neededRequired && next && busy?.kind !== "upload" && (
                 <li className={`${styles.view} ${styles.slot}`}>
@@ -312,16 +327,9 @@ export function UploadCapture(props: {
                 </li>
               )}
             </ul>
-
-            {/* Optional views, only those this packaging has (none required). */}
-            {!neededRequired && optional.some((k) => !filled(k) || k === "detail") && (
-              <div className={styles.optionalRow} data-testid="optional-views">
-                <span className={styles.optionalLabel}>Add another view · optional</span>
-                {optional.filter((k) => !filled(k) || k === "detail").map((k) => (
-                  <button key={k} className={styles.optionalChip} onClick={() => pick(null, k)} disabled={working} data-testid={`optional-${k}`}>{slotLabel(k)}</button>
-                ))}
-              </div>
-            )}
+            {empty && <p className={styles.formats}>Drag photos here or choose them · JPEG, PNG or WebP, up to 10 MB</p>}
+            </div>
+            {/* Wide screens: the next step / Verify now sits beside the grid, so it stays in view as the grid grows. */}
 
             <div className={styles.guide} aria-live="polite">
               {sufficient ? (
@@ -332,16 +340,15 @@ export function UploadCapture(props: {
                 <div className={styles.nextRow}>
                   <div>
                     <h2 className={styles.nextTitle} data-testid="next-title">{neededRequired && next.view !== neededRequired ? `Next: ${slotLabel(neededRequired)} of the product` : next.title}</h2>
-                    {(!neededRequired || next.view === neededRequired) && <p className={styles.nextReason}>{next.reason}</p>}
+                    {!empty && (!neededRequired || next.view === neededRequired) && <p className={styles.nextReason}>{next.reason}</p>}
                   </div>
-                  <button className={styles.secondaryCta} onClick={() => (neededRequired ? pick(null, neededRequired) : pick(null, "detail", next.request))} disabled={working} data-testid="next-action">
+                  <button className={styles.secondaryCta} onClick={() => (neededRequired ? pick(null, neededRequired) : pick(null, "detail", next.request))} disabled={working} data-testid={empty ? "upload-button" : "next-action"}>
                     <UploadIcon /> {neededRequired ? `Upload ${slotLabel(neededRequired).toLowerCase()} view` : next.action}
                   </button>
                 </div>
               ) : null}
             </div>
-          </>
-        )}
+        </div>
         {error && <p className={styles.error} role="alert">{error}</p>}
         <p className="sr-only" aria-live="polite">{announce}</p>
         <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-testid="file-input"

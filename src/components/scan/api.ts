@@ -14,6 +14,9 @@ export interface ScanView {
   surfaces: Surface[];
   /** What this photo showed, with values read from it (Phase 33). Absent in older answers / demo mode. */
   details?: { key: string; label: string; value: string | null; state: "read" | "unclear" | "partial" }[];
+  /** Phase 35 (uploads): readable / partial (kept, some details unclear) / unusable — and this photo's own instruction. */
+  state?: "readable" | "partial" | "unusable";
+  guidance?: string | null;
 }
 
 export interface Progress {

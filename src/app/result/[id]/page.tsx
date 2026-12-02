@@ -14,6 +14,7 @@ import { BARCODE_NOT_AVAILABLE, BARCODE_NOT_AVAILABLE_DETAIL } from "@/lib/verif
 import { requestPrefill, scanFlags } from "@/lib/server/user-actions";
 import { getAccountEmail } from "@/lib/server/profile";
 import { RequestVerificationForm } from "@/components/RequestVerificationForm";
+import { NotifyLink } from "./NotifyLink";
 import { isDemoMode } from "@/lib/server/demo";
 import { DemoResult } from "./DemoResult";
 import { ResultGallery } from "./ResultGallery";
@@ -82,9 +83,14 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
         <main className={`${styles.page} ${styles.notFoundPage}`} data-testid="result-page" data-verdict={r.verdict} data-view="product-not-found">
           <div className={styles.notFound}>
             <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} prefill={prefill} header={
-              <header className={styles.head}>
-                {/* One neutral status: icon, heading, one line — unregistered is not counterfeit. */}
-                <span className={styles.notFoundIcon} aria-hidden data-testid="not-found-icon"><SearchOffIcon size={36} color="#8c8c8c" /></span>
+              <header className={`${styles.head} ${styles.notFoundHead}`}>
+                {/* One neutral status: icon, heading, one line — unregistered is not counterfeit. The shortcut to the
+                    form below sits on the icon's line, right-aligned; the icon stays centred (Phase 35). This header is
+                    only rendered together with the form, so the link never points at a missing form. */}
+                <div className={styles.statusRow}>
+                  <span className={styles.notFoundIcon} aria-hidden data-testid="not-found-icon"><SearchOffIcon size={36} color="#8c8c8c" /></span>
+                  <NotifyLink target="notify-form" />
+                </div>
                 <h1 className={styles.title}>Product not found</h1>
                 <p className={`${styles.sub} ${styles.notFoundBody}`} data-testid="not-fake-note">Not in our verified database yet. This doesn&rsquo;t mean it&rsquo;s fake.</p>
                 {r.inspection && (

@@ -21,7 +21,7 @@
  * pursued, suits the packaging form and isn't about a detail confirmed absent; instructions are composed from
  * fixed phrases (packaging text is untrusted data and never reaches the screen as an instruction).
  */
-import type { EvidenceItem, FrameEvidence, PackagingType, StructureConfidence, Surface } from "./evidence";
+import type { EvidenceItem, FrameEvidence, PackagingType, QualityIssue, StructureConfidence, Surface } from "./evidence";
 import { confirmsSurface, packageForm } from "./evidence";
 
 // ---------------------------------------------------------------- observations (from the frame analysis)
@@ -50,6 +50,10 @@ export interface FrameDetails {
   extras?: ExtraDetail[];
   /** One suggested movement and what it is for. */
   suggestion?: { action: GuidanceAction; target: Detail | "front" | "back" | "any" } | null;
+  /** Uploaded photos only (Phase 35): capture problems in PART of a photo that was still read (partially readable). */
+  partial?: QualityIssue[];
+  /** Uploaded photos only: what an UNUSABLE photo's reading saw but couldn't read — for its retry instruction only. */
+  retakeUnclear?: { detail: Detail; reason: UnclearReason }[];
 }
 export type InspectedFrame = FrameEvidence & FrameDetails;
 

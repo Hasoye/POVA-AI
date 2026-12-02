@@ -138,6 +138,19 @@
 .notFound { width: 600px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 32px; }
 .notFake { color: var(--muted); font-size: 13px; line-height: 1.5; text-wrap: balance; }
 .notFoundIcon { display: inline-flex; margin-bottom: -4px; }
+/* Phase 35: status line = centred icon + a small right-aligned shortcut to the form (never overlapping the icon:
+   the link keeps to the space right of it and wraps there on the narrowest phones). */
+.notFoundHead { align-self: stretch; max-width: none; }
+.statusRow { position: relative; align-self: stretch; display: flex; justify-content: center; align-items: center; min-height: 36px; margin-bottom: -4px; }
+.statusRow .notFoundIcon { margin-bottom: 0; }
+.notifyLink {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%); max-width: calc(50% - 24px);
+  font-size: 13px; line-height: 1.35; letter-spacing: -0.26px; color: var(--purple); text-decoration: underline; text-underline-offset: 2px;
+  text-align: right; padding: 6px 0; font-weight: 500;
+}
+.notifyLink:hover { color: var(--purple-700, var(--purple)); }
+@media (max-width: 479px) { .notifyLink { font-size: 12px; letter-spacing: -0.24px; } }
+.notifyLink:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; border-radius: 4px; }
 .notFoundBody { text-wrap: balance; }
 /* Without its own heading the checklist keeps the full column width it had before (Phase 32). */
 .summaryFull { align-self: stretch; }

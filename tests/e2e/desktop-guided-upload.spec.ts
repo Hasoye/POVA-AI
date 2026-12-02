@@ -38,7 +38,9 @@ for (const [w, h] of [[1440, 900], [768, 1024]] as const) {
       await expect(c.getByTestId("remove-view")).toBeVisible();
     }
     await expect(page.getByTestId("view-misplaced")).toHaveCount(0);
-    await expect(page.getByTestId("optional-views")).toBeVisible();
+    // Phase 35: the four optional sides appear as boxes in the same grid (no separate optional buttons).
+    for (const k of ["left", "right", "top", "bottom"]) await expect(page.getByTestId(`slot-${k}`)).toBeVisible();
+    await expect(page.getByTestId("optional-views")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: `test-results/screens/phase33-guided-upload-${w}.png`, fullPage: true });
   });

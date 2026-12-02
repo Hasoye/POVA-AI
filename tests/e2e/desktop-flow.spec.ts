@@ -72,8 +72,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await expect(page.getByText(/We have enough to verify|You can still replace or remove/)).toHaveCount(0);
   await expect(page.getByTestId("next-title")).toHaveCount(0); // stops asking once evidence suffices
+  // Phase 35: beside the two-column view grid on wide screens (full width of its column), under it on narrow ones.
   const [cta, viewsRow] = [await page.getByTestId("verify-now").boundingBox(), await page.getByRole("list", { name: "Your product views" }).boundingBox()];
-  expect(cta && viewsRow && Math.abs(cta.width - viewsRow.width) < 2).toBe(true); // spans the card's content width
+  expect(cta && viewsRow && cta.x > viewsRow.x + viewsRow.width && Math.abs(cta.y - viewsRow.y) < 40).toBe(true);
   // Primary action is on screen without scrolling at laptop and desktop heights.
   for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width: w, height: h });
@@ -276,7 +277,7 @@ test("desktop: poor-quality photo gives guidance, never a mismatch", async ({ pa
   // Phase 33: one status, one explanation, one action — in the photo's own card (no separate retry checklist).
   await expect(page.getByTestId("retry-card")).toHaveCount(0);
   await expect(page.getByTestId("next-action")).toHaveText(/Retry image/);
-  await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Move somewhere brighter.");
+  await expect(page.locator('[data-testid="view-card"][data-usable="false"]')).toContainText("Use more light"); // Phase 35: this photo's own problem, not a generic line
   await page.screenshot({ path: "test-results/screens/desktop-retry-card.png", fullPage: true });
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   // Retaking replaces the poor photo instead of piling up another one.

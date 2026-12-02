@@ -104,7 +104,7 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
   return (
     <>
     {header}
-    <form className={styles.card} onSubmit={submit} noValidate data-testid="request-form">
+    <form id="notify-form" className={`${styles.card} ${styles.notifyTarget}`} onSubmit={submit} noValidate data-testid="request-form">
       <div className={styles.cardHead}>
         <h2 className={styles.cardTitle}>Notify us about this product</h2>
         <p className={styles.cardSub} data-testid="request-intro">We&rsquo;ll review this product and notify you.</p>

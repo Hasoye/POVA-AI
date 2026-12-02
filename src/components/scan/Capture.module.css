@@ -45,9 +45,18 @@
 .uploadIcon { display: block; flex-shrink: 0; }
 
 /* Views grid */
+/* Phase 35: grid + next step. Stacked; on wide screens side by side (the next step stays in view as the grid grows). */
+.work { display: flex; flex-direction: column; gap: 16px; }
+.gridCol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+@media (min-width: 1024px) {
+  .work { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .work .guide { position: sticky; top: 88px; }
+  .work .nextRow { flex-direction: column; align-items: stretch; }
+}
+/* Phase 35: a two-column grid in reading order (Front, Back / Left, Right / Top, Bottom) at every width. */
 .views {
-  list-style: none; margin: 0; padding: 0 0 4px; display: grid; grid-auto-flow: column; grid-auto-columns: 172px; gap: 12px;
-  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin;
+  list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  max-width: 480px; width: 100%;
 }
 .view { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: #fff; min-width: 0; scroll-snap-align: start; }
 .viewRetake { border-color: #f1c9c9; }
@@ -85,9 +94,10 @@
 .optionalChip:hover:not(:disabled) { background: var(--purple-50); }
 .optionalChip:disabled { opacity: 0.5; }
 .optionalChip:focus-visible, .inlineLink:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
-.viewActions { display: flex; gap: 6px; padding-top: 2px; }
+/* Actions never break their label over two lines: when a card is narrow, the delete button moves under it instead. */
+.viewActions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; margin-top: auto; }
 .viewActions button {
-  display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: #fff; border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-height: 32px; border: 1px solid var(--border); background: #fff; border-radius: var(--radius-pill);
   padding: 5px 10px; font-size: 12px; color: #3d3a3a;
 }
 .viewActions button:hover:not(:disabled) { border-color: #c9c9cf; }
@@ -97,12 +107,18 @@
 .viewActions button:disabled { opacity: 0.5; }
 .slot { border-style: dashed; border-width: 1.5px; border-color: var(--purple-200); background: #fff; }
 .slotBtn {
-  flex: 1; min-height: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  flex: 1; min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   border: 0; background: transparent; padding: 16px;
 }
 .slotBtn:hover:not(:disabled) { background: var(--purple-50); }
 .slotIcon { width: 44px; height: 44px; border-radius: var(--radius-md); background: var(--purple-50); display: inline-flex; align-items: center; justify-content: center; }
 .slotHint { font-size: 12px; color: var(--purple); }
+.slotBtn .viewLabel { text-align: center; justify-content: center; }
+/* Phase 35: partially readable photo (kept) — amber, never the red "Unclear" of an unusable photo. */
+.partTag { font-family: var(--sans); font-size: 10px; font-weight: 500; color: #8a5a00; background: #fff4dc; border-radius: var(--radius-pill); padding: 2px 8px; white-space: nowrap; }
+.cardHint, .cardFix { margin: 0; font-size: 12px; line-height: 1.4; letter-spacing: -0.24px; text-align: left; }
+.cardHint { color: #8a5a00; }
+.cardFix { color: var(--red); }
 
 /* Next-step guidance */
 .guide { display: flex; flex-direction: column; gap: 12px; }
@@ -156,13 +172,11 @@
   .card { padding: 14px 14px 18px; gap: 18px; }
   .cardTop { padding-bottom: 12px; }
   .empty { min-height: 240px; }
-  /* Compact horizontal cards; the strip scrolls inside the card, never the page. */
-  .views { grid-auto-columns: 148px; gap: 10px; margin: 0 -14px; padding: 0 14px 4px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .views::-webkit-scrollbar { display: none; }
+  .views { gap: 10px; max-width: none; }
   .viewBody { padding: 10px; gap: 6px; }
   .viewLabel { font-size: 14px; }
   .viewActions button { padding: 5px 10px; font-size: 12px; }
-  .slotBtn { min-height: 200px; }
+  .slotBtn { min-height: 180px; padding: 12px 8px; }
   .nextRow { flex-direction: column; align-items: stretch; padding: 14px; gap: 12px; }
   .nextTitle { font-size: 16px; }
   .nextReason { font-size: 13px; }

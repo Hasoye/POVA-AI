@@ -73,3 +73,7 @@
   .promo { flex-direction: column; align-items: flex-start; gap: 14px; padding: 20px; }
   .promoCta { align-self: stretch; justify-content: center; }
 }
+
+/* Phase 35: target of the result page's "Notify us about product" shortcut — lands below the sticky top bar. */
+.notifyTarget { scroll-margin-top: 84px; }
+.notifyTarget h2:focus { outline: none; }

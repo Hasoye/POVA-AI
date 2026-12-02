@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { confirmsSurface, scanProgress, verificationEligibility, viewLabel, viewOf, type BarcodeNeed, type NextView, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type ScanProgress, type StructureConfidence, type Surface, type SurfaceObservation, type ViewKind } from "@/lib/scan/evidence";
+import { confirmsSurface, scanProgress, verificationEligibility, viewLabel, viewOf, type BarcodeNeed, type NextView, type CaptureRequest, type EvidenceItem, type FrameEvidence, type PackagingType, type QualityIssue, type ScanProgress, type StructureConfidence, type Surface, type SurfaceObservation, type ViewKind } from "@/lib/scan/evidence";
 import { initialStages, STAGE_NOTES, viewsNote, type StageKey, type StageState } from "@/lib/scan/stages";
 import { attemptOutcome, IDLE_ATTEMPT_MS, type FrameDetails, type InspectionAttempt, type UnclearReason } from "@/lib/scan/inspection";
 import { viewDetails, type ViewDetail } from "@/lib/scan/view-details";
@@ -25,7 +25,8 @@ import { publicAiError, type AiFailure, type PublicAiError } from "./ai-errors";
 import { frameBudgetLeft, guardedAnalyzeFrame, guardedCompare, noteDuplicatePrevented } from "./ai-guard";
 import { asService, asUser, type Tx } from "./db";
 import { serverEnv } from "./env";
-import { forModel, processImage } from "./image";
+import { forModel, processImage, uploadBlockingIssues } from "./image";
+import { classifyUpload, uploadGuidance, type UploadState } from "@/lib/scan/upload-inspection";
 import { storage } from "./storage";
 
 export const PRE_AUTH_TTL_HOURS = 24; // docs/decisions.md #7
@@ -137,6 +138,12 @@ export interface ViewDto {
   surfaces: Surface[];
   /** What this photo showed, with the values read from it (view-details.ts) — never inferred from other photos. */
   details: ViewDetail[];
+  /**
+   * Phase 35 (uploads): readable / partial (kept — legible evidence despite a local problem) / unusable; and one
+   * concise instruction from this photo's own reading (null when nothing needs doing).
+   */
+  state: UploadState;
+  guidance: string | null;
 }
 
 export interface ProgressDto extends ScanProgress {
@@ -170,8 +177,12 @@ export async function addImage(
   // In parallel: preparing the photo, and what the inspection was pursuing when it was taken (the server's own
   // state, never the client's word).
   const [processed, before] = await Promise.all([processImage(input.bytes), progress(scanId, null)]);
+  // Phase 35: uploaded photos (desktop upload / mobile gallery) are held back from the reading only when SEVERELY
+  // unusable; the live camera keeps its own deterministic checks exactly as before (processed.issues).
+  const upload = input.source === "gallery";
+  const blocking = upload ? await uploadBlockingIssues(processed.bytes, processed.width, processed.height) : processed.issues;
   t.mark("prepare");
-  const phash = processed.issues.length === 0 ? await perceptualHash(processed.bytes) : null;
+  const phash = blocking.length === 0 ? await perceptualHash(processed.bytes) : null;
   t.mark("hash");
   // Before any AI request: the photo limit, and the same photo again (same scan only — never across scans or users).
   if (!input.replaces) {
@@ -194,7 +205,7 @@ export async function addImage(
   // circuit breaker, single-flight). A failed analysis keeps nothing and changes no evidence: never a quality
   // judgement, never a mismatch. Provider/configuration/budget failures are reported as such.
   let frame: FrameAnalysis | null = null;
-  if (processed.issues.length === 0 && !copyOf) {
+  if (blocking.length === 0 && !copyOf) {
     // The model gets the instruction that was on screen as context (explicitly not evidence of what it shows).
     const [r] = await Promise.all([
       guardedAnalyzeFrame(scanId, await forModel(processed.bytes), before.inspection.instruction?.text ?? input.hint),
@@ -208,7 +219,13 @@ export async function addImage(
   }
   await stored; // a failed upload fails the request exactly as before (nothing recorded)
   t.mark("ai");
-  const issues = [...new Set([...processed.issues, ...(frame?.issues ?? [])])];
+  // Camera: any capture problem makes the photo unusable (unchanged). Upload: a photo whose reading still found legible
+  // evidence despite a local problem is kept as PARTIALLY readable (upload-inspection.ts) — its problem is recorded
+  // with the photo's details, its unclear details stay unclear, and it is never used for the reference comparison.
+  const judged = upload
+    ? classifyUpload({ blocking, frameIssues: (frame?.issues ?? []) as QualityIssue[], found: frame?.found ?? [] })
+    : { state: "camera" as const, issues: [...new Set([...processed.issues, ...(frame?.issues ?? [])])], local: [] as QualityIssue[] };
+  const issues = judged.issues;
   const usable = issues.length === 0;
 
   let replacedPath: string | null = null;
@@ -248,10 +265,16 @@ export async function addImage(
         }
       }
       if (frame.barcode) writes.push(recordBarcode(tx, scanId, frame.barcode, imageId));
-      const d: FrameDetails = { unclear: frame.unclear, absent: frame.absent, extras: frame.extras, suggestion: frame.suggestion };
-      if (d.unclear?.length || d.absent?.length || d.extras?.length || (d.suggestion && d.suggestion.action !== "none")) {
+      const d: FrameDetails = { unclear: frame.unclear, absent: frame.absent, extras: frame.extras, suggestion: frame.suggestion,
+        ...(judged.local.length ? { partial: judged.local } : {}) };
+      if (d.unclear?.length || d.absent?.length || d.extras?.length || d.partial?.length || (d.suggestion && d.suggestion.action !== "none")) {
         writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${DETAILS_KEY}, ${tx.json(d as never)})`);
       }
+    }
+    // An unusable UPLOAD keeps nothing as evidence, but what its reading saw and couldn't read is kept for its card's
+    // instruction only ("Reduce glare over the product name"); the inspection never reads this field.
+    if (upload && !usable && frame?.unclear?.length) {
+      writes.push(tx`insert into public.extracted_features (scan_id, image_id, feature_key, value) values (${scanId}, ${imageId}, ${DETAILS_KEY}, ${tx.json({ retakeUnclear: frame.unclear } as never)})`);
     }
     await Promise.all(writes);
     await refreshPackaging(tx, scanId); // progressive: every usable photo can refine (or a replacement undo) the structure
@@ -466,8 +489,10 @@ async function progress(scanId: string, lastImage: ProgressDto["lastImage"]): Pr
       for (const r of observedRows) if (r.image_id === f.frameId && typeof r.value === "string") obs[r.feature_key.slice("observed_".length)] = r.value;
       const shown = usable ? viewDetails({ found: f.found, observed: obs, barcode: barcodeRows.find((b) => b.image_id === f.frameId)?.value ?? null,
         extras: f.extras ?? [], unclear: (f.unclear ?? []) as { detail: string; reason: UnclearReason }[] }) : [];
+      const state: UploadState = !usable ? "unusable" : f.partial?.length ? "partial" : "readable";
+      const guidance = uploadGuidance({ state, issues: f.issues as QualityIssue[], local: f.partial ?? [], unclear: ((usable ? f.unclear : f.retakeUnclear) ?? []) as { detail: never; reason: UnclearReason }[] });
       return { id: f.frameId, view, label: viewLabel(view, type), usable, issues: f.issues, found: usable ? f.found : [], request,
-        surfaces: observed.filter(confirmsSurface).map((o) => o.surface), details: shown };
+        surfaces: observed.filter(confirmsSurface).map((o) => o.surface), details: shown, state, guidance };
     });
     return { ...p, productName: ident.productName, packagingType: type, imageCount: images.length, lastImage, images: views };
   });
@@ -642,8 +667,14 @@ async function runPipeline(scanId: string, stages: StageTracker, inspection: Par
   const provider = ai();
   const ctx = await asService(async (tx) => {
     const rules = await loadRules(tx);
+    // Phase 35: a partially readable UPLOAD (legible evidence, but part of the photo affected by glare/blur…) helps
+    // identify the product but is never used to judge authenticity: for the comparison and the engine it counts as
+    // not usable — exactly as it did before partial acceptance existed. Camera photos never carry this flag.
     const imgs = await tx<{ id: string; storage_path: string; usable: boolean | null; quality_issues: string[] }[]>`
-      select id, storage_path, usable, quality_issues from public.scan_images where scan_id = ${scanId} order by created_at`;
+      select i.id, i.storage_path,
+             (i.usable and not exists (select 1 from public.extracted_features d where d.image_id = i.id and d.feature_key = ${DETAILS_KEY} and d.value ? 'partial')) as usable,
+             i.quality_issues
+      from public.scan_images i where i.scan_id = ${scanId} order by i.created_at`;
     const barcodes = await tx<{ value: string; status: string; matched_variant_id: string | null }[]>`
       select value, status, matched_variant_id from public.barcode_results where scan_id = ${scanId} order by created_at desc limit 1`;
     const observed = Object.fromEntries(
