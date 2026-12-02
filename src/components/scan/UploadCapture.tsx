@@ -218,7 +218,9 @@ export function UploadCapture(props: {
   const closeUp = !neededRequired && !sufficient && !retake && next && !SIDE_OF[next.view] ? next : null;
   const firstEmptySide = OPTIONAL_SIDES.find((k) => !filled(k)) ?? null;
   const guidance: { title: string; reason: string | null; optional: boolean } | null =
-    empty || retake ? null
+    // Before the first photo: just the heading ("Start with the front"); the Front box is the upload control.
+    empty ? { title: next?.title ?? "Start with the front", reason: null, optional: false }
+    : retake ? null
       : neededRequired ? (next && next.view === neededRequired ? { title: next.title, reason: next.reason, optional: false } : { title: `Next: ${slotLabel(neededRequired)} of the product`, reason: null, optional: false })
         : closeUp ? { title: closeUp.title, reason: closeUp.reason, optional: false }
           : serverSide ? { title: `Next: ${slotLabel(serverSide)} of the package (optional)`, reason: next?.reason ?? null, optional: true }
@@ -352,26 +354,14 @@ export function UploadCapture(props: {
             </ul>
             {empty && <p className={styles.formats}>Drag photos here or choose them · JPEG, PNG or WebP, up to 10 MB</p>}
             </div>
-            {/* Wide screens: the next step / Verify now sits beside the grid, so it stays in view as the grid grows. */}
 
-            {(sufficient || (empty && next)) && (
-            <div className={styles.guide} aria-live="polite">
-              {sufficient ? (
+            {/* Phase 37: Verify now sits BELOW the whole grid (never beside it); no other panel or upload button. */}
+            {sufficient && (
+              <div className={styles.guide} aria-live="polite">
                 <button className={`${styles.primaryCta} ${styles.block}`} onClick={props.onVerify} disabled={working} data-testid="verify-now">
                   Verify now <img src="/figma/arrow-right-white.svg" width={20} height={20} alt="" />
                 </button>
-              ) : next ? ( /* initial state only (before the first photo): unchanged */
-                <div className={styles.nextRow}>
-                  <div>
-                    <h2 className={styles.nextTitle} data-testid="next-title">{neededRequired && next.view !== neededRequired ? `Next: ${slotLabel(neededRequired)} of the product` : next.title}</h2>
-                    {!empty && (!neededRequired || next.view === neededRequired) && <p className={styles.nextReason}>{next.reason}</p>}
-                  </div>
-                  <button className={styles.secondaryCta} onClick={() => (neededRequired ? pick(null, neededRequired) : pick(null, "detail", next.request))} disabled={working} data-testid={empty ? "upload-button" : "next-action"}>
-                    <UploadIcon /> {neededRequired ? `Upload ${slotLabel(neededRequired).toLowerCase()} view` : next.action}
-                  </button>
-                </div>
-              ) : null}
-            </div>
+              </div>
             )}
         </div>
         {error && <p className={styles.error} role="alert">{error}</p>}

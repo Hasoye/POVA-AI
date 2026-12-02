@@ -48,16 +48,17 @@
 /* Phase 35: grid + next step. Stacked; on wide screens side by side (the next step stays in view as the grid grows). */
 .work { display: flex; flex-direction: column; gap: 16px; }
 .gridCol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-@media (min-width: 1024px) {
-  .work { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 1fr); gap: 24px; align-items: start; }
-  .work .guide { position: sticky; top: 88px; }
-  .work .nextRow { flex-direction: column; align-items: stretch; }
-}
+/* Phase 37: one column, top to bottom — guidance, the grid (full width of the card), formats, then Verify now.
+   (Phase 35's two-column split — grid left, panel right — is gone.) */
 /* Phase 35: a two-column grid in reading order (Front, Back / Left, Right / Top, Bottom) at every width. */
+/* Phase 37: the full width of the card. Wide screens: all six views in ONE row (Front, Back, Left, Right, Top,
+   Bottom); intermediate widths wrap to three columns; phones keep two (Front Back / Left Right / Top Bottom). */
 .views {
-  list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
-  max-width: 480px; width: 100%;
+  list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px;
+  width: 100%; align-items: stretch;
 }
+@media (max-width: 899px) { .views { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 599px) { .views { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .view { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: #fff; min-width: 0; scroll-snap-align: start; }
 .viewRetake { border-color: #f1c9c9; }
 .thumb {

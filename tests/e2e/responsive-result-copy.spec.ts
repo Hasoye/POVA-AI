@@ -26,7 +26,7 @@ test("Product not found + Notify us: concise copy and responsive layout at 320 /
     const icon = await page.getByTestId("not-found-icon").boundingBox();
     expect(icon?.width, at).toBeGreaterThanOrEqual(32);
     expect(icon?.width, at).toBeLessThanOrEqual(40);
-    await expect(page.getByTestId("not-fake-note")).toHaveText("Not in our verified database yet. This doesn’t mean it’s fake.");
+    await expect(page.getByTestId("not-fake-note")).toHaveText("Not in our database yet. This doesn’t mean it’s fake.");
     if (w >= 375) expect(await lines(page, "not-fake-note"), at).toBeLessThanOrEqual(2);
     // Evidence checklist and limitations stay.
     await expect(page.getByTestId("inspection-summary").locator("[data-detail]").first()).toBeVisible();

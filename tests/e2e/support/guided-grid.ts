@@ -47,6 +47,31 @@ async function choose(page: Page, slot: string, file: Parameters<ReturnType<Page
   await (await chooser).setFiles(file as never);
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+/**
+ * Phase 37 layout: Front, Back, Left, Right, Top, Bottom in reading order — ONE row of six on wide screens (≥ 900 px),
+ * three per row on intermediate widths, two per row on phones. All tops of a row equal, columns aligned.
+ */
+export async function expectGridRows(page: Page, boxes: Box[]) {
+  const w = page.viewportSize()?.width ?? 1440;
+  const cols = w >= 900 ? 6 : w >= 600 ? 3 : 2;
+  for (let i = 0; i < boxes.length; i++) {
+    const row = Math.floor(i / cols), col = i % cols;
+    const first = boxes[row * cols] as Box, top = boxes[col] as Box;
+    expect(Math.abs((boxes[i] as Box).y - first.y), `item ${i} on row ${row}`).toBeLessThan(2);
+    expect(Math.abs((boxes[i] as Box).x - top.x), `item ${i} in column ${col}`).toBeLessThan(2);
+    if (col > 0) expect((boxes[i] as Box).x).toBeGreaterThan((boxes[i - 1] as Box).x);
+    if (row > 0) expect((boxes[i] as Box).y).toBeGreaterThan((boxes[(row - 1) * cols] as Box).y);
+  }
+  // Verify now (when offered) is BELOW the whole grid, never beside it.
+  const grid = await page.getByTestId("view-grid").boundingBox();
+  const cta = page.getByTestId("verify-now");
+  if (await cta.count()) {
+    const c = await cta.boundingBox();
+    expect(c && grid && c.y >= grid.y + grid.height - 1).toBe(true);
+  }
+}
+
 /** Guidance is plain left-aligned text above the grid; no panel or extra upload button under it (Phase 36). */
 export async function expectGuidanceAbove(page: Page, title: string | RegExp, reason: string) {
   const g = page.getByTestId("upload-guidance");
@@ -103,9 +128,7 @@ export async function guidedGridScenario(page: Page, tag: string) {
   const f = await pos('[data-testid="view-card"][data-slot="front"]'), b = await pos('[data-testid="view-card"][data-slot="back"]');
   const l = await pos('[data-testid="slot-left"]'), r = await pos('[data-testid="slot-right"]');
   const t = await pos('[data-testid="slot-top"]'), bo = await pos('[data-testid="slot-bottom"]');
-  expect(Math.abs(f.y - b.y)).toBeLessThan(2); expect(b.x).toBeGreaterThan(f.x); // row 1
-  expect(Math.abs(l.y - r.y)).toBeLessThan(2); expect(l.y).toBeGreaterThan(f.y); expect(Math.abs(l.x - f.x)).toBeLessThan(2); // row 2
-  expect(Math.abs(t.y - bo.y)).toBeLessThan(2); expect(t.y).toBeGreaterThan(l.y); expect(Math.abs(bo.x - b.x)).toBeLessThan(2); // row 3
+  await expectGridRows(page, [f, b, l, r, t, bo]);
   await expect(page.getByTestId("optional-views")).toHaveCount(0); // 28
   await page.screenshot({ path: `test-results/screens/phase35-${tag}-expanded.png`, fullPage: true });
 

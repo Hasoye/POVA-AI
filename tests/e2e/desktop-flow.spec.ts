@@ -29,8 +29,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
     page.getByTestId("next-title").evaluate((e) => parseFloat(getComputedStyle(e).fontSize))
   ]);
   expect(subSize).toBeLessThan(h1Size * 0.6); // a subheading, not a second hero heading
-  await expect(page.getByTestId("upload-button")).toHaveText(/Upload front view/);
-  await expect(page.getByTestId("upload-button").locator('img[src*="upload-purple"]')).toHaveCount(1);
+  // Phase 37: no separate "Upload front view" button — the Front box is the upload control.
+  await expect(page.getByTestId("upload-button")).toHaveCount(0);
+  await expect(page.getByTestId("slot-front").locator('img[src*="upload-purple"]')).toHaveCount(1);
   // The "AI checks" label is gone; the evidence checkpoints remain.
   await expect(page.getByText(/^AI checks$/i)).toHaveCount(0);
   await expect(page.locator("[data-evidence]")).toHaveCount(4);
@@ -76,16 +77,17 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   // Evidence suffices: Verify now; the optional sides are suggested as optional, never required (Phase 36).
   await expect(page.getByTestId("next-title")).toHaveText("Next: Left of the package (optional)");
   await expect(page.getByTestId("next-reason")).toHaveText("We need more details, if available.");
-  // Phase 35: beside the two-column view grid on wide screens (full width of its column), under it on narrow ones.
+  // Phase 37: Verify now is below the whole grid on every screen size.
   const [cta, viewsRow] = [await page.getByTestId("verify-now").boundingBox(), await page.getByRole("list", { name: "Your product views" }).boundingBox()];
-  const top = (await page.getByTestId("upload-guidance").boundingBox())?.y ?? viewsRow?.y ?? 0; // Phase 36: guidance heads the grid column
-  expect(cta && viewsRow && cta.x > viewsRow.x + viewsRow.width && Math.abs(cta.y - top) < 40).toBe(true);
+  // Phase 37: below the whole grid, the full width of the card (never beside the grid).
+  expect(cta && viewsRow && cta.y >= viewsRow.y + viewsRow.height - 1 && Math.abs(cta.width - viewsRow.width) < 2).toBe(true);
   // Primary action is on screen without scrolling at laptop and desktop heights.
   for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.evaluate(() => window.scrollTo(0, 0));
-    const box = await page.getByTestId("verify-now").boundingBox();
-    expect(box && box.y + box.height <= h, `Verify now visible at ${w}x${h}`).toBe(true);
+    // Phase 37: Verify now is below the whole grid by design; at laptop heights it may need a short scroll.
+    await page.getByTestId("verify-now").scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("verify-now"), `Verify now reachable at ${w}x${h}`).toBeInViewport();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await noHorizontalOverflow(page);
@@ -145,7 +147,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   const hero = page.getByTestId("result-hero");
   await expect(hero.getByTestId("verdict")).toHaveText("Strong Match");
   await expect(hero.getByTestId("confidence")).toHaveText("High confidence");
-  await expect(hero.getByTestId("verdict-reason")).toHaveText("No major concerns were found against the trusted references available.");
+  await expect(hero.getByTestId("verdict-reason")).toHaveText("No major concerns found against our trusted references.");
+  await expect(page.getByRole("heading", { name: "Verification summary" })).toHaveCount(0); // Phase 37: heading removed…
+  await expect(page.getByRole("heading", { name: "What was verified" })).toBeVisible(); // …its card kept
   await expect(hero).not.toContainText("probability"); // long explanation moved out of the hero…
   await expect(page.getByTestId("confidence-explainer")).toContainText("not a probability that the product is genuine"); // …not lost
   await expect(page.getByText(/\d+\s?%/)).toHaveCount(0); // PRD §33: no percentages
@@ -200,8 +204,8 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expectNoManualBarcodeEntry(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  const next = await page.getByTestId("next-closeup").boundingBox();
-  expect(next && next.y + next.height <= 800, "next action visible with 3 views at 1280x800").toBe(true);
+  await page.getByTestId("next-closeup").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("next-closeup"), "the close-up box is reachable with 3 views at 1280x800").toBeInViewport();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: "test-results/screens/desktop-upload-barcode-repeated.png", fullPage: true });
 
@@ -302,7 +306,7 @@ test("desktop: a scan that can't start shows a retry state, and Try again recove
   await page.waitForTimeout(500);
   expect(creates, "opening the page creates no scan; the first photo does").toBe(0);
   const first = page.waitForEvent("filechooser");
-  await page.getByTestId("upload-button").click();
+  await page.getByTestId("slot-front").getByRole("button").click();
   await (await first).setFiles(PHOTO);
   await expect(page.getByTestId("scan-error")).toBeVisible();
   await expect(page.getByRole("heading", { name: "We couldn't start your scan" })).toBeVisible();
@@ -312,7 +316,7 @@ test("desktop: a scan that can't start shows a retry state, and Try again recove
   await page.getByTestId("scan-retry-action").click();
   await expect(page.getByTestId("upload-capture")).toBeVisible();
   const again = page.waitForEvent("filechooser");
-  await page.getByTestId("upload-button").click();
+  await page.getByTestId("slot-front").getByRole("button").click();
   await (await again).setFiles(PHOTO);
   await expect(page.getByTestId("view-card")).toHaveCount(1);
   expect(creates).toBe(2);

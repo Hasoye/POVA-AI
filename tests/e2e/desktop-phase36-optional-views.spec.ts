@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./pw";
 import { solidPng } from "./helpers";
 import { installScriptedCamera } from "./support/scripted-camera";
-import { glossyPng } from "./support/guided-grid";
+import { expectGridRows, glossyPng } from "./support/guided-grid";
 
 /**
  * Phase 36 — the four optional side boxes appear as soon as a Front and a Back photo are in, whatever the packaging,
@@ -26,6 +26,11 @@ async function expectAllSix(page: Page) {
   for (const [k, l] of [["left", "Left (optional)"], ["right", "Right (optional)"], ["top", "Top (optional)"], ["bottom", "Bottom (optional)"]]) {
     await expect(page.getByTestId(`slot-${k}`)).toHaveText(l as string); // no "Needed next" in optional boxes
   }
+  const boxes = [];
+  for (const sel of ['[data-testid="view-card"][data-slot="front"]', '[data-testid="view-card"][data-slot="back"]', '[data-testid="slot-left"]', '[data-testid="slot-right"]', '[data-testid="slot-top"]', '[data-testid="slot-bottom"]']) {
+    boxes.push((await page.locator(sel).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 });
+  }
+  await expectGridRows(page, boxes);
   await expect(page.getByText("Add another view · optional")).toHaveCount(0);
   await expect(page.getByTestId("optional-views")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Close-up detail/ })).toHaveCount(0);
@@ -60,7 +65,7 @@ for (const [kind, front, back] of [
   });
 }
 
-for (const [w, h] of [[320, 640], [375, 812], [390, 844], [430, 932], [768, 1024], [1024, 768], [1440, 900]] as const) {
+for (const [w, h] of [[320, 640], [375, 812], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]] as const) {
   test(`guidance above the grid and six-box order at ${w}px`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     if (w < 768) await installScriptedCamera(page); // phones: the gallery upload is opened from the camera screen
@@ -83,7 +88,7 @@ for (const [w, h] of [[320, 640], [375, 812], [390, 844], [430, 932], [768, 1024
       await page.getByTestId("verify-now").scrollIntoViewIfNeeded();
       await expect(page.getByTestId("verify-now")).toBeVisible();
     });
-    if (w === 375 || w === 1440) await page.screenshot({ path: `test-results/screens/phase36-guidance-${w}.png`, fullPage: true });
+    if (w === 375 || w === 1440) await page.screenshot({ path: `test-results/screens/phase37-upload-six-views-${w}.png`, fullPage: true });
   });
 }
 

@@ -35,6 +35,18 @@ const MEANS: Record<ResultDto["verdict"], string> = {
   unable_to_verify: "There wasn't enough reliable evidence to assess this product. This does not mean it is fake."
 };
 
+/**
+ * Phase 37: shorter wording for the hero's one-line reason (presentation only — the stored result, its verdict and
+ * the engine's messages are unchanged; anything not listed is shown as stored). Same meaning, fewer words.
+ */
+const SHORT_REASON: Record<string, string> = {
+  "No major concerns were found against the trusted references available.": "No major concerns found against our trusted references.",
+  "More verification is recommended before relying on the product.": "Check further before relying on this product.",
+  "There is not enough reliable evidence to make an assessment.": "Not enough reliable evidence to assess this product.",
+  "No differences were found in what we could inspect, but some details couldn't be established, so this result can't confirm the product.":
+    "No differences found, but some details couldn't be checked, so this can't confirm the product."
+};
+
 const GROUP_LABEL: Record<string, string> = {
   identity: "Barcode", packaging: "Packaging", manufacturer: "Manufacturer", text: "Product details",
   production: "Batch/expiry", counterfeit_intelligence: "Known risk patterns"
@@ -92,7 +104,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                   <NotifyLink target="notify-form" />
                 </div>
                 <h1 className={styles.title}>Product not found</h1>
-                <p className={`${styles.sub} ${styles.notFoundBody}`} data-testid="not-fake-note">Not in our verified database yet. This doesn&rsquo;t mean it&rsquo;s fake.</p>
+                <p className={`${styles.sub} ${styles.notFoundBody}`} data-testid="not-fake-note">Not in our database yet. This doesn&rsquo;t mean it&rsquo;s fake.</p>
                 {r.inspection && (
                   // What the scan still collected: useful to the person (and prefilled below), never a verdict.
                   <InspectionSummary inspection={r.inspection} title="What we could read from your photos" hideTitle />
@@ -119,7 +131,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   const positive = r.verdict === "strong_match" || r.verdict === "verified_by_manufacturer";
   const checkedAt = new Date(r.checkedAt).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
   // One concise reason for the hero: the first sentence of the engine's message (the rest is covered below).
-  const reason = r.userMessage.split(/(?<=[.!?])\s+/)[0] ?? r.userMessage;
+  const first = r.userMessage.split(/(?<=[.!?])\s+/)[0] ?? r.userMessage;
+  const reason = SHORT_REASON[first] ?? first;
   const manufacturerVerified = r.verdict === "verified_by_manufacturer";
 
   return (
@@ -128,7 +141,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
       <main className={styles.page} data-testid="result-page" data-verdict={r.verdict}>
         <header className={styles.head}>
           <h1 className={styles.title}>AI verification result</h1>
-          <p className={styles.sub}>Your scan was compared against trusted references for this product, its approved packaging versions and known risk patterns.</p>
+          <p className={styles.sub}>Checked against trusted references and known risk patterns.</p>
         </header>
 
         <div className={styles.layout}>
@@ -158,8 +171,8 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
 
             {r.inspection && <InspectionSummary inspection={r.inspection} />}
 
-            <section className={styles.stack24} aria-labelledby="summary-title">
-              <h2 id="summary-title" className={styles.h2}>Verification summary</h2>
+            {/* Phase 37: no separate "Verification summary" heading — the card's own headings ("What was verified" …) name it. */}
+            <section aria-label="Verification summary" data-testid="verification-summary">
               <div className={styles.summary}>
                 {passed.length > 0 && (
                   <div className={styles.group}>

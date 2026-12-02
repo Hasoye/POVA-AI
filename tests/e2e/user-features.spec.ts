@@ -89,7 +89,7 @@ test("unsupported product → Product not found → notify us (validation, prefi
   await expect(page.getByTestId("result-page")).toHaveAttribute("data-view", "product-not-found");
   await expect(page.getByRole("heading", { name: "Product not found" })).toBeVisible();
   // Phase 32: one neutral status — icon, heading, one line (unregistered is not counterfeit).
-  await expect(page.getByTestId("not-fake-note")).toHaveText("Not in our verified database yet. This doesn’t mean it’s fake.");
+  await expect(page.getByTestId("not-fake-note")).toHaveText("Not in our database yet. This doesn’t mean it’s fake.");
   await expect(page.getByTestId("not-found-icon")).toBeVisible();
   await expect(page.getByText("We don't have this product in our verified database yet but you can notify us by filling the form below.")).toHaveCount(0);
   await expect(page.getByTestId("result-hero")).toHaveCount(0); // a dedicated page, not a verdict screen
