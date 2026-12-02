@@ -142,8 +142,10 @@ test("Phase 33: 'Correct the product details' pre-fills the edit form from the s
   await expect(page.getByTestId("current-reference").getByTestId("reference-row").first().getByTestId("consistency")).toHaveAttribute("data-state", "conflicts");
 });
 
-test("Phase 33: admin buttons react at once; drag and drop onto photo slots; a photo reading is dropped when the photos change", async ({ page }) => {
+// One staff sign-in for these (staff code requests are rate-limited per email: 5 per 15 minutes).
+test("Phase 33–34: buttons react at once; drag and drop; remove added and saved photos; AI suggestions follow the photos", async ({ page }) => {
   await adminLogin(page);
+  {
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
   const slot = form.getByTestId("ref-photo-front-slot");
@@ -186,4 +188,83 @@ test("Phase 33: admin buttons react at once; drag and drop onto photo slots; a p
   await expect(form.getByTestId("ai-read-stale")).toBeVisible();
   await expect(form.locator('input[name="aiReading"]')).toHaveCount(0);
   expect(extracts).toBe(1);
+  }
+  {
+  await page.goto("/admin"); // a fresh form (same-URL hash navigation would keep the old one)
+  await page.goto("/admin/catalogue?add=1#add-product");
+  const form = page.getByTestId("add-product-form");
+  const typed = `Removebrand Gel ${uniq()} 75 ml`;
+  await page.getByTestId("new-product").fill(typed);
+  const count = form.getByTestId("photo-count");
+  await expect(count).toHaveText("0 photos added");
+  await form.getByTestId("ref-photo-front").setInputFiles(FRONT);
+  await form.getByTestId("ref-photo-back").setInputFiles(BACK);
+  await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done");
+  await expect(count).toHaveText("2 photos added");
+  // Visible without hovering.
+  await expect(form.getByTestId("ref-photo-front-remove")).toBeVisible();
+  await page.screenshot({ path: "test-results/screens/phase34-admin-remove-icons.png" });
+  await form.getByTestId("ref-photo-front-remove").click();
+  await expect(form.getByTestId("ref-photo-front-slot")).toHaveAttribute("data-state", "empty"); // slot restored
+  await expect(form.getByTestId("ref-photo-front-slot")).toHaveAttribute("data-required", "true");
+  await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done"); // others kept
+  await expect(page.getByTestId("new-product")).toHaveValue(typed); // entered details kept
+  await expect(count).toHaveText("1 photo added");
+  // Replace works again in the same slot (drag-and-drop styling untouched).
+  await form.getByTestId("ref-photo-front").setInputFiles(FRONT);
+  await expect(form.getByTestId("ref-photo-front-slot")).toHaveAttribute("data-state", "done");
+
+  // A photo reading becomes stale when a photo it read is removed.
+  await form.getByTestId("ai-read").click();
+  await expect(form.getByTestId("ai-results")).toBeVisible();
+  await form.getByTestId("ref-photo-back-remove").click();
+  await expect(form.getByTestId("ai-read-stale")).toBeVisible();
+  await expect(form.locator('input[name="aiReading"]')).toHaveCount(0);
+
+  // A slow reading whose photos were removed meanwhile never fills anything in.
+  await form.getByTestId("ref-photo-back").setInputFiles(BACK);
+  await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done");
+  await page.getByTestId("new-manufacturer").fill("");
+  await page.route("**/api/admin/extract", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await form.getByTestId("ai-read").click();
+  await form.getByTestId("ref-photo-back-remove").click();
+  await expect(form.getByTestId("ai-read-problem")).toHaveText("The photos changed while they were being read. Read them again.");
+  await expect(page.getByTestId("new-manufacturer")).toHaveValue("");
+  await expect(form.getByTestId("ai-results")).toHaveCount(0);
+  }
+  {
+  await page.goto("/admin"); // a fresh form (same-URL hash navigation would keep the old one)
+  await page.goto("/admin/catalogue?add=1#add-product");
+  const form = page.getByTestId("add-product-form");
+  await page.getByTestId("new-product").fill(`Savedbrand Cream ${uniq()} 50 ml`);
+  await page.getByTestId("new-category").selectOption("cosmetics");
+  await page.getByTestId("new-manufacturer").fill("Saved Maker");
+  const neutral = await solidPng(page, "#7a7a7a", "pack.png", true);
+  await form.getByTestId("ref-photo-front").setInputFiles(neutral);
+  await form.getByTestId("ref-photo-back").setInputFiles(neutral);
+  await form.locator("summary", { hasText: "Optional photos" }).click();
+  await form.getByTestId("ref-photo-seal_cap").setInputFiles(neutral);
+  await expect(form.getByTestId("ref-photo-seal_cap-slot")).toHaveAttribute("data-state", "done");
+  await page.getByTestId("add-product-submit").click();
+  await page.waitForURL(/\/admin\/variants\/[0-9a-f-]{36}/);
+  const row = page.getByTestId("current-reference").getByTestId("reference-row").first();
+  await expect(row.getByTestId("reference-photos").locator("figcaption")).toHaveText(["Front", "Back", "Seal / cap"]);
+
+  await page.getByTestId("edit-product").click();
+  const edit = page.getByTestId("edit-form");
+  // Front and Back can only be replaced; an optional saved photo can be removed, after confirming.
+  await expect(edit.getByTestId("edit-ref-photo-front-remove-saved")).toHaveCount(0);
+  await expect(edit.getByTestId("photo-count")).toHaveText("3 photos added");
+  await edit.getByTestId("edit-ref-photo-seal_cap-remove-saved").click();
+  await expect(edit.getByTestId("edit-ref-photo-seal_cap-confirm")).toContainText("Remove the saved photo?");
+  await edit.getByTestId("edit-ref-photo-seal_cap-confirm-remove").click();
+  await expect(edit.getByTestId("edit-ref-photo-seal_cap-removed")).toContainText("Removed when you save");
+  await expect(edit.getByTestId("photo-count")).toHaveText("2 photos added");
+  await page.screenshot({ path: "test-results/screens/phase34-admin-remove-saved.png" });
+  await edit.getByTestId("edit-save").click();
+  await expect(page.getByTestId("flash-ok")).toContainText("Photos removed: the reference was revised");
+  const revised = page.getByTestId("current-reference").getByTestId("reference-row").first();
+  await expect(revised.getByTestId("reference-photos").locator("figcaption")).toHaveText(["Front", "Back"]);
+  await expect(revised.getByTestId("reference-status")).toHaveText("Awaiting approval");
+  }
 });

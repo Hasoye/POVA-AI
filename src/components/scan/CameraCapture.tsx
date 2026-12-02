@@ -494,7 +494,16 @@ export function CameraCapture(props: {
             aria-pressed={torch.supported ? torch.on : undefined} title={torch.supported ? undefined : "Flashlight not available"} data-testid="flash">
             <FlashIcon color="currentColor" />
           </button>
-          <button className={styles.iconBtn} onClick={props.onClose} aria-label="Close scanner" data-testid="close-scanner"><CrossIcon size={20} color="#fff" /></button>
+          {/* Closes on the touch itself (pointerup) as well as on click: a touch always delivers pointerup, while the
+              synthesised click can be withheld by mobile browsers while the camera view keeps updating. Closing is
+              idempotent, so the click that may follow does nothing more. */}
+          <button className={styles.iconBtn} onClick={props.onClose}
+            onPointerUp={(e) => {
+              if (e.pointerType === "mouse" || !e.isPrimary) return;
+              const r = e.currentTarget.getBoundingClientRect(); // released on the X itself (not slid off it)
+              if (e.clientX >= r.left - 8 && e.clientX <= r.right + 8 && e.clientY >= r.top - 8 && e.clientY <= r.bottom + 8) props.onClose();
+            }}
+            aria-label="Close scanner" data-testid="close-scanner"><CrossIcon size={20} color="#fff" /></button>
         </div>
 
         {unavailable ? (

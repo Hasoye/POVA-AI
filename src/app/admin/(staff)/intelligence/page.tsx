@@ -9,6 +9,7 @@ import {
 import { createPattern, resolveCluster, setPatternStatus } from "../../actions";
 import { EmptyState, PageHeader, StatusBadge } from "../../components";
 import { EvidenceSourceFields } from "../../EvidenceSourceFields";
+import { PhotoCount } from "../../PhotoCount";
 import { PhotoSlot } from "../../PhotoSlot";
 import { EVIDENCE_FIELDS, MAX_EVIDENCE_PHOTOS } from "@/lib/intelligence/evidence-uploads";
 import { Flash } from "../../Flash";
@@ -130,7 +131,7 @@ export default async function Intelligence({ searchParams }: { searchParams: Sea
             </div>
             <fieldset className={styles.formBlock}>
               <legend>Evidence photos · optional</legend>
-              <p className={styles.hint}>Up to {MAX_EVIDENCE_PHOTOS} · never used as genuine references</p>
+              <p className={styles.hint}><PhotoCount max={MAX_EVIDENCE_PHOTOS} /> · never used as genuine references</p>
               <div className={styles.slots}>
                 {EVIDENCE_FIELDS.map((f, i) => <PhotoSlot key={f} field={f} use="counterfeit" label={`Photo ${i + 1}`} testId={`pattern-photo-${i + 1}`} />)}
               </div>

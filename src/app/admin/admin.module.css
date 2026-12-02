@@ -270,3 +270,14 @@ a.metric:hover { border-color: var(--purple-200); }
 
 /* Phase 33 — admin buttons react immediately while their action runs (PendingButton / SubmitButton). */
 .shell button[aria-busy="true"] { cursor: progress; opacity: 0.72; }
+
+/* Phase 34 — remove a photo from a slot (always visible, no hover). */
+.slotRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.slotRemove { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; flex-shrink: 0; }
+.slotRemove:hover { border-color: var(--red); background: var(--red-bg); }
+.slotRemove:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.slotConfirm, .slotRemoved { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; color: #1f1f1f; }
+.slotRemoved { color: var(--muted); }
+.slot[data-removed] { border-style: dashed; }
+.linkDanger { background: none; border: 0; padding: 0 0 0 6px; color: var(--red); text-decoration: underline; font-size: 12px; cursor: pointer; font-weight: 500; }
+.photoCount { font-size: 12px; color: var(--muted); }

@@ -192,8 +192,11 @@ export function ScanFlow() {
     alive.current = false;
     clearSession(); // an abandoned session is never resumed
     dbg("scanner_close");
-    setClosed(true);
+    setClosed(true); // unmounts the camera now: capture stops, torch off, tracks released, uploads aborted
     router.push("/");
+    // Never left on a blank screen: if the in-app navigation hasn't completed shortly (slow network, cold server,
+    // a stalled transition), leave by a full page load instead (Phase 34).
+    window.setTimeout(() => { if (location.pathname.startsWith("/scan")) location.assign("/"); }, 2500);
   }, [router]);
   useEffect(() => { router.prefetch("/"); }, [router]);
 

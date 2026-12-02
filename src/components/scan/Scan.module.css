@@ -7,8 +7,12 @@
 .closing { position: fixed; inset: 0; background: var(--camera); z-index: 60; }
 .camera { position: relative; flex: 1 1 auto; min-height: 300px; background: var(--camera); border-radius: 0 0 24px 24px; overflow: hidden; }
 .video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.topBar { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; z-index: 3; }
+/* z-index 45: above the bottom-sheet scrim (RetryCard .scrim, 40) so the X and the flashlight are never covered by a
+   sheet's full-screen tap-to-dismiss layer — that layer took the first tap on the X (Phase 34). Below modals (50+). */
+.topBar { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; z-index: 45; pointer-events: none; }
+.topBar > * { pointer-events: auto; }
 .iconBtn {
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   width: 44px; height: 44px; background: none; border: 0; border-radius: 44px; padding: 0; display: inline-flex;
   align-items: center; justify-content: center; color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
 }

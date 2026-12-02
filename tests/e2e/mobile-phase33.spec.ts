@@ -53,3 +53,52 @@ test("the X closes at once: camera tracks stopped, no upload or navigation back 
   expect(afterClose).toBe(0); // no late upload
   test.info().annotations.push({ type: "close-ms", description: String(closeMs) });
 });
+
+/**
+ * Phase 34 — one tap on the X closes, also while a bottom sheet is open. Root cause of "needs two taps": the sheets'
+ * full-screen tap-to-dismiss layer (z-index 40) covered the X (z-index 3), so the first tap only dismissed the sheet.
+ * A raw touch at the X's position (what a finger does — no Playwright actionability help) must close at once.
+ */
+const UNREADABLE = (seed: number) => ({ rgb: [128, 128, 128] as [number, number, number], seed });
+async function tapX(page: import("@playwright/test").Page) {
+  const b = await page.getByTestId("close-scanner").boundingBox();
+  if (!b) throw new Error("no X");
+  await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+}
+test("one tap on the X closes while the 'can't read this product' sheet is open (no second tap)", async ({ page }) => {
+  await installScriptedCamera(page);
+  let uploads = 0, closed = false, afterClose = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /\/images$/.test(r.url())) { uploads++; if (closed) afterClose++; } });
+  await page.goto("/scan");
+  await expect.poll(() => page.getByTestId("camera-capture").getAttribute("data-camera"), { timeout: 10_000 }).toBe("ready");
+  await showView(page, UNREADABLE(0));
+  await page.getByTestId("scanner-start").click();
+  await expect.poll(() => uploads, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  await showView(page, UNREADABLE(1));
+  await expect(page.getByTestId("stall-sheet")).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: "test-results/screens/phase34-sheet-open-x-visible.png" });
+  closed = true;
+  await tapX(page); // ONE tap
+  await expect(page.getByTestId("camera-capture")).toHaveCount(0, { timeout: 1500 });
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 5000 });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __liveTracks: () => number }).__liveTracks())).toBe(0);
+  await page.waitForTimeout(1500);
+  expect(new URL(page.url()).pathname).toBe("/");
+  expect(afterClose).toBe(0);
+});
+
+test("one tap on the X closes during active capture / analysis (raw touch)", async ({ page }) => {
+  await installScriptedCamera(page);
+  let analysing = false;
+  await page.route("**/api/scans/*/images", async (route) => { analysing = true; await new Promise((r) => setTimeout(r, 1500)); await route.continue().catch(() => undefined); });
+  await page.goto("/scan");
+  await expect.poll(() => page.getByTestId("camera-capture").getAttribute("data-camera"), { timeout: 10_000 }).toBe("ready");
+  await showView(page, POUCH_FRONT);
+  await page.getByTestId("scanner-start").click();
+  await expect.poll(() => analysing, { timeout: 15_000 }).toBe(true); // an image is being analysed right now
+  await tapX(page);
+  await expect(page.getByTestId("camera-capture")).toHaveCount(0, { timeout: 1500 });
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 5000 });
+  await page.waitForTimeout(2000); // the late answer must not reopen the scanner or navigate
+  expect(new URL(page.url()).pathname).toBe("/");
+});

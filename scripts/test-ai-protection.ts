@@ -370,11 +370,14 @@ async function main() {
       const html = await (await fetch(`${APP}/admin/variants/${pv.variant}`, { headers: { cookie: admin.cookie, "x-forwarded-for": admin.ip } })).text();
       // (This reference has no photos yet, so verifying itself stays blocked by the completeness guard — the
       // manual confirmation is covered by the unit and end-to-end tests.)
-      pageOk = html.includes("AI check unavailable. You can review the details manually.") && !html.includes('data-testid="consistency-run"') && calls.extract === before;
+      // Phase 34: the optional AI check stays visible but disabled, with a short reason; nothing is sent.
+      const btn = /<button[^>]*data-testid="consistency-run"[^>]*>/.exec(html)?.[0] ?? "";
+      pageOk = html.includes("AI check unavailable. You can review the details manually.") && /\sdisabled(=""|\s|>)/.test(btn)
+        && html.includes("AI limit reached or unavailable.") && calls.extract === before;
       if (!pageOk) console.log(`    (page: ${html.length} bytes, message=${html.includes("AI check unavailable")}, run=${html.includes("consistency-run")}, consistency=${html.includes('data-testid="consistency"')})`);
     }
     await db2.end();
-    check(pageOk, "admin AI limit reached → 'AI check unavailable. You can review the details manually.', no check button, no request sent");
+    check(pageOk, "admin AI limit reached → 'AI check unavailable. You can review the details manually.', the AI check shown but disabled, no request sent");
   }, { AI_BUDGET_ADMIN_PER_DAY: "2" });
 
   await stopApp();

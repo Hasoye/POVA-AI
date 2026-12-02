@@ -1131,6 +1131,36 @@ describe("Edit product", () => {
     expect(queries.find((q) => /insert into public\.reference_feature_values/.test(q.sql))?.values).toEqual([REF_ID, { json: RID }]);
   });
 
+  it("Phase 34: removing a saved optional photo never deletes anything — the reference is revised; Front/Back can't be removed", async () => {
+    const { updateProduct } = await import("@/app/admin/actions");
+    editAssets = [...editAssets, { id: "e2000000-0000-4000-8000-000000000001", view: "seal_cap", storage_path: OLD("seal_cap"), bytes: 500 }];
+    objects.set(`reference-assets:${OLD("seal_cap")}`, JPEG);
+    for (const status of ["pending", "verified"] as const) {
+      queries.length = 0;
+      editRef = [ref(status)];
+      const fd = editForm(); fd.append("removePhoto", "seal_cap"); fd.append("removePhoto", "front"); // front: ignored
+      const url = decodeURIComponent(await outcome(updateProduct(fd)));
+      expect(url, status).toContain("ok=Product updated.");
+      expect(queries.some((q) => /^\s*delete /i.test(q.sql)), status).toBe(false); // nothing stored is deleted
+      expect(queries.some((q) => /update public\.reference_assets/.test(q.sql)), status).toBe(false);
+      expect(inserted("reference_assets").map((q) => q.values[2]), status).toEqual(["front", "back"]); // seal not carried over
+      const removedRec = queries.find((q) => /'removed_photos'/.test(q.sql));
+      expect(JSON.stringify(removedRec?.values), status).toContain('"views":["seal_cap"]');
+      const archived = queries.some((q) => /update public\.genuine_references set status = 'archived' where id = \?/.test(q.sql) && q.values.includes(RID));
+      // A never-trusted capture is archived (kept in history); a TRUSTED one stays in use until the revision is verified.
+      expect(archived, status).toBe(status === "pending");
+      expect(objects.has(`reference-assets:${OLD("seal_cap")}`), status).toBe(true); // the stored photo itself is kept
+    }
+  });
+  it("Phase 34: a removal request for a view that is also re-uploaded keeps the new photo (no revision needed)", async () => {
+    const { updateProduct } = await import("@/app/admin/actions");
+    editRef = [ref("pending")];
+    const fd = editForm(); const newBack = grant(fd, "back"); fd.append("removePhoto", "back");
+    expect(decodeURIComponent(await outcome(updateProduct(fd)))).toContain("ok=Product updated.");
+    expect(inserted("genuine_references")).toHaveLength(0);
+    expect(queries.filter((q) => /update public\.reference_assets set storage_path/.test(q.sql)).map((q) => q.values[0])).toEqual([newBack]);
+  });
+
   it("batch / date corrections on a trusted reference apply in place (no new reference)", async () => {
     const { updateProduct } = await import("@/app/admin/actions");
     editRef = [ref("verified")];
@@ -1267,5 +1297,9 @@ describe("verifying a reference requires a photo check without material conflict
   it("consistent photos → verification stays a deliberate human action (the check itself never changes status)", async () => {
     expect(await outcome((await import("@/app/admin/actions")).reviewReference(form()))).toContain("ok=");
     expect(verified()).toBe(true);
+    // Phase 34: recorded as an AI-ASSISTED review (never as a manual one), only together with the verification.
+    const rec = queries.find((q) => /'review_method'/.test(q.sql));
+    expect(JSON.stringify(rec?.values)).toContain('"method":"ai_assisted"');
+    expect(queries.some((q) => /'manual_consistency_check'/.test(q.sql))).toBe(false);
   });
 });

@@ -357,20 +357,26 @@ export async function updateProduct(fd: FormData) {
         select id, kind, storage_path, bytes from public.reference_provenance_assets where reference_id = ${ref.id} order by created_at`;
       const uploads = await verifiedUploads(tx, fd, staff, hooks, { requireViews: false });
       const byView = new Map(assets.map((a) => [a.view, a]));
+      // Phase 34: saved photos staff chose to remove (confirmed in the form). Optional views only — Front and Back can
+      // only be replaced — and a view replaced in the same save simply takes the new photo. Stored photos are never
+      // deleted (the database forbids it, PRD §53): the reference is revised instead (below).
+      const required = new Set(REFERENCE_VIEWS.filter((x) => x.required).map((x) => x.view as string));
+      const removed = new Set(fd.getAll("removePhoto").map(String)
+        .filter((v) => byView.has(v) && !required.has(v) && !uploads.photos.some((p) => p.view === v)));
       for (const req of REFERENCE_VIEWS.filter((x) => x.required)) {
         if (!byView.has(req.view) && !uploads.photos.some((p) => p.view === req.view)) throw new StaffFacingError(`${req.label} photo is required.`);
       }
       const newType = details.sourceType ?? "other";
       const newName = details.sourceName ?? SOURCE_NOT_RECORDED;
       const sourceChanged = newType !== ref.source_type || newName !== ref.source_name;
-      const photosChanged = uploads.photos.length > 0 || !!uploads.provenance;
+      const photosChanged = uploads.photos.length > 0 || !!uploads.provenance || removed.size > 0;
       const precisions = new Map((await tx<{ feature_key: string; value: string }[]>`
         select feature_key, value #>> '{}' as value from public.reference_feature_values where reference_id = ${ref.id} and feature_key in ('manufactured_precision', 'expiry_precision')`).map((r) => [r.feature_key, r.value]));
       const precisionChanged = (details.manufacturedOn ? details.manufacturedPrecision ?? "day" : null) !== (ref.manufactured_on ? precisions.get("manufactured_precision") ?? "day" : null)
         || (details.expiresOn ? details.expiryPrecision ?? "day" : null) !== (ref.expires_on ? precisions.get("expiry_precision") ?? "day" : null);
       const batchChanged = precisionChanged || (details.batchLot ?? null) !== ref.batch_lot || (details.manufacturedOn ?? null) !== ref.manufactured_on || (details.expiresOn ?? null) !== ref.expires_on;
 
-      if (editable || (!photosChanged && !sourceChanged)) {
+      if ((editable && removed.size === 0) || (!photosChanged && !sourceChanged)) {
         // In place: not yet trusted, or only descriptive batch / date corrections on a trusted reference.
         if (batchChanged) {
           await tx`update public.genuine_references set batch_lot = ${details.batchLot ?? null}, manufactured_on = ${details.manufacturedOn ?? null}, expires_on = ${details.expiresOn ?? null} where id = ${ref.id}`;
@@ -425,7 +431,7 @@ export async function updateProduct(fd: FormData) {
           const up = fresh.get(def.view);
           const old = byView.get(def.view);
           if (up) await tx`insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values (${nref.id}, ${up.path}, ${def.view}, 'image/jpeg', ${up.bytes})`;
-          else if (old) await tx`insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values (${nref.id}, ${await copy("reference-assets", old.storage_path)}, ${def.view}, 'image/jpeg', ${old.bytes})`;
+          else if (old && !removed.has(def.view)) await tx`insert into public.reference_assets (reference_id, storage_path, view, mime_type, bytes) values (${nref.id}, ${await copy("reference-assets", old.storage_path)}, ${def.view}, 'image/jpeg', ${old.bytes})`;
         }
         if (uploads.provenance) {
           await tx`insert into public.reference_provenance_assets (reference_id, kind, storage_path, mime_type, bytes, uploaded_by)
@@ -437,7 +443,18 @@ export async function updateProduct(fd: FormData) {
           }
         }
         await tx`insert into public.reference_feature_values (reference_id, feature_key, value) values (${nref.id}, 'replaces_reference', ${tx.json(ref.id)})`;
-        note = " Photo changes are in a new reference to verify — the trusted one stays in use until then.";
+        if (removed.size) {
+          await tx`insert into public.reference_feature_values (reference_id, feature_key, value)
+                   values (${nref.id}, 'removed_photos', ${tx.json({ views: [...removed], from: ref.id, by: staff.userId, at: new Date().toISOString() })})`;
+        }
+        if (editable) {
+          // The earlier capture was never trusted: archived now (kept, with its photos, for history), the revised one
+          // takes its place. The status change is recorded by the database (reference_reviews) as always.
+          await tx`update public.genuine_references set status = 'archived' where id = ${ref.id}`;
+          note = " Photos removed: the reference was revised (the earlier capture is kept in history). Verify the revised one.";
+        } else {
+          note = " Photo changes are in a new reference to verify — the trusted one stays in use until then.";
+        }
       }
     }
     return { back: page, msg: `Product updated.${note}` };
@@ -610,7 +627,8 @@ export async function checkReferenceConsistency(fd: FormData) {
     if (!ref) throw new StaffFacingError("That reference no longer exists.");
     if (!["pending", "reviewed"].includes(ref.status)) throw new StaffFacingError("Only references awaiting approval are checked here.");
     const r = await checkReference(tx, staff, d.id);
-    if (!r.ok) throw new StaffFacingError(r.message);
+    // Limit reached, outage, timeout or an unreadable answer: the check is optional — say so plainly (Phase 34).
+    if (!r.ok) throw new StaffFacingError(r.error === "no_photos" || r.error === "analysis_in_progress" ? r.message : "AI check unavailable. You can review the details manually.");
     const c = await consistencyFor(tx, d.id);
     return c.report?.blocked ? "Photos checked: some details don't match the product — see below."
       : c.report?.summary === "nothing_readable" ? "Photos checked: no details could be read. Compare them yourself before verifying."
@@ -668,6 +686,12 @@ export async function reviewReference(fd: FormData) {
         await tx`update public.genuine_references set source_id = ${src?.id ?? null}, status = 'verified', verified_by = ${staff.userId}, verification_method = ${d.method} where id = ${d.id}`;
       } else {
         await tx`update public.genuine_references set status = 'verified', verified_by = ${staff.userId}, verification_method = ${d.method} where id = ${d.id}`;
+      }
+      if (c.check && !c.stale) {
+        // Phase 34: an AI-assisted review is recorded as such (which reading, of which exact photos) — kept apart from
+        // a manual comparison, so the two are never confused. The AI reading itself never approves anything.
+        await tx`insert into public.reference_feature_values (reference_id, feature_key, value)
+                 values (${d.id}, 'review_method', ${tx.json({ method: "ai_assisted", by: staff.userId, at: new Date().toISOString(), checkAt: c.check.at, fingerprint: c.check.fingerprint, summary: c.report?.summary ?? null })})`;
       }
       // A reference created by Edit product to replace a trusted one takes over: the one it replaces is archived
       // (kept for history, no longer used) once this one is verified — never before.

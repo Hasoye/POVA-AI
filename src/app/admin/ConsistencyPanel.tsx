@@ -46,10 +46,18 @@ export function ConsistencyPanel({ referenceId, back, editHref, report, stale, c
           or replace the photos (Edit product → the photo slots) if they show another product or variant.
         </p>
       )}
-      {isAdmin && needsCheck && aiAvailable && (
-        <form action={checkReferenceConsistency}>
+      {/* Optional AI assistance (Phase 34): always shown while a check would help; disabled — never hidden — when the
+          AI can't run (limit reached or unavailable). Manual review never needs it. */}
+      {isAdmin && needsCheck && (
+        <form action={checkReferenceConsistency} className={styles.inline}>
           <input type="hidden" name="id" value={referenceId} /><input type="hidden" name="back" value={back} />
-          <PendingButton className={styles.btnGhost} data-testid="consistency-run" pendingLabel="Checking photos…">{stale ? "Check the new photos" : "Check photos against product details"}</PendingButton>
+          <PendingButton className={styles.btnGhost} data-testid="consistency-run" pendingLabel="Checking photos…" disabled={!aiAvailable}
+            aria-describedby={aiAvailable ? undefined : `ai-off-${referenceId}`}>
+            {stale ? "Check the new photos" : "Check photos against product details"}
+          </PendingButton>
+          <span className={styles.hint} id={`ai-off-${referenceId}`} data-testid="consistency-run-note">
+            {aiAvailable ? "Optional — you can also review the details manually." : "AI limit reached or unavailable."}
+          </span>
         </form>
       )}
     </div>

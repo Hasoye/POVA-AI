@@ -1,5 +1,6 @@
 import { label, SOURCE_LABEL } from "@/lib/admin/presentation";
 import { PROVENANCE_KIND_FIELD, PROVENANCE_KINDS, PROVENANCE_UPLOAD_FIELD, REFERENCE_VIEWS, uploadField } from "@/lib/references/intake";
+import { PhotoCount } from "./PhotoCount";
 import { PhotoSlot } from "./PhotoSlot";
 import styles from "./admin.module.css";
 
@@ -27,16 +28,17 @@ export function ReferenceFields({ idPrefix = "", defaults }: { idPrefix?: string
     <>
       <fieldset className={styles.formBlock}>
         <legend>Packaging photos</legend>
+        <PhotoCount />
         <div className={styles.slots}>
           {REFERENCE_VIEWS.filter((v) => v.primary).map((v) => (
-            <PhotoSlot key={v.view} field={uploadField(v.view)} use="reference" view={v.view} label={v.label} required={v.required} markOptional={!v.required} existing={current(v.view)} testId={t(`ref-photo-${v.view}`)} />
+            <PhotoSlot key={v.view} field={uploadField(v.view)} use="reference" view={v.view} label={v.label} required={v.required} markOptional={!v.required} existing={current(v.view)} removable={!v.required} testId={t(`ref-photo-${v.view}`)} />
           ))}
         </div>
         <details className={styles.moreSlots} open={hasOptional}>
           <summary>Optional photos — sides, top, bottom, seal, logo, overall, other</summary>
           <div className={styles.slots}>
             {REFERENCE_VIEWS.filter((v) => !v.primary).map((v) => (
-              <PhotoSlot key={v.view} field={uploadField(v.view)} use="reference" view={v.view} label={v.label} existing={current(v.view)} testId={t(`ref-photo-${v.view}`)} />
+              <PhotoSlot key={v.view} field={uploadField(v.view)} use="reference" view={v.view} label={v.label} existing={current(v.view)} removable testId={t(`ref-photo-${v.view}`)} />
             ))}
           </div>
         </details>

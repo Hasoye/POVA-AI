@@ -49,6 +49,9 @@ function rows(s: Suggestions): Row[] {
 
 const photoTokens = (form: HTMLFormElement) => Array.from(form.querySelectorAll<HTMLInputElement>('input[type="hidden"][name^="upload_"]'))
   .filter((i) => i.name !== "upload_provenance" && i.value).map((i) => i.value);
+/** What the reading depends on: the uploaded photos plus any saved photos marked for removal. */
+const photoSignature = (form: HTMLFormElement) => [...photoTokens(form),
+  ...Array.from(form.querySelectorAll<HTMLInputElement>('input[type="hidden"][name="removePhoto"]')).map((i) => `-${i.value}`)].join("|");
 
 export function AiAssist() {
   const [state, setState] = useState<{ s: "idle" } | { s: "reading" } | { s: "done"; outcomes: Outcome[]; extra: string[]; reading: string; reused: boolean } | { s: "failed"; message: string }>({ s: "idle" });
@@ -62,7 +65,7 @@ export function AiAssist() {
     if (!form) return;
     const onChange = () => {
       // The slot's hidden grant updates on the next render; compare once it has.
-      requestAnimationFrame(() => { if (readFor.current && photoTokens(form).join("|") !== readFor.current) setStale(true); });
+      requestAnimationFrame(() => { if (readFor.current && photoSignature(form) !== readFor.current) setStale(true); });
     };
     form.addEventListener("pova-photo-change", onChange);
     return () => form.removeEventListener("pova-photo-change", onChange);
@@ -76,12 +79,17 @@ export function AiAssist() {
     if (!tokens.length) { setState({ s: "failed", message: "Upload at least the front photo first." }); return; }
     setState({ s: "reading" });
     setStale(false);
-    readFor.current = tokens.join("|");
+    readFor.current = photoSignature(form);
     const res = await fetch("/api/admin/extract", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tokens }) }).catch(() => null);
     const body = (await res?.json().catch(() => null)) as { suggestions?: Suggestions; reading?: string; reused?: boolean; message?: string } | null;
     if (!res?.ok || !body?.suggestions || !body.reading) { readFor.current = ""; setState({ s: "failed", message: body?.message ?? "The photos couldn't be read. Fill in the details yourself." }); return; }
-    // Photos changed while they were being read: this reading is already out of date.
-    if (photoTokens(form).join("|") !== readFor.current) setStale(true);
+    // Photos changed (added, replaced or removed) while they were being read: this late answer is about photos that
+    // are no longer the form's — nothing from it is filled in or offered (Phase 34).
+    if (photoSignature(form) !== readFor.current) {
+      readFor.current = "";
+      setState({ s: "failed", message: "The photos changed while they were being read. Read them again." });
+      return;
+    }
     // Decide from what the form held BEFORE anything is filled in (filling the name re-derives brand and size).
     const field = (name: string) => form.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
     const before = new Map(rows(body.suggestions).map((r) => [r.field, field(r.field)?.value.trim() ?? ""]));
