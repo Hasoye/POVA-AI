@@ -773,13 +773,17 @@ async function runPipeline(scanId: string, stages: StageTracker, inspection: Par
       patterns: ctx.patternRows.map((p) => ({ ...p, features: {} })),
       devScenario: ctx.devScenario
     };
-    // Through the usage guard: budgeted, circuit-broken, at most one controlled retry inside the adapter.
-    const r = await guardedCompare(scanId, compareCtx);
-    parsed = r.parsed;
-    aiRuns.push({ attempt: 1, output: parsed.ok ? parsed.value : null, valid: parsed.ok, error: parsed.ok ? null : parsed.error });
-    // An OPERATIONAL failure (provider, configuration, rate limit, budget, unusable answer) is not an authenticity
-    // outcome: no verdict is produced or stored; the scan goes back to capturing with its evidence intact.
-    if (r.failure) throw aiScanError(r.failure);
+    // Phase 36: never a comparison without scan photos (e.g. a stored photo that couldn't be read back): nothing is
+    // sent, and the engine decides from what it has (no AI comparison evidence → no positive verdict).
+    if (compareCtx.images.length > 0) {
+      // Through the usage guard: budgeted, circuit-broken, at most one controlled retry inside the adapter.
+      const r = await guardedCompare(scanId, compareCtx);
+      parsed = r.parsed;
+      aiRuns.push({ attempt: 1, output: parsed.ok ? parsed.value : null, valid: parsed.ok, error: parsed.ok ? null : parsed.error });
+      // An OPERATIONAL failure (provider, configuration, rate limit, budget, unusable answer) is not an authenticity
+      // outcome: no verdict is produced or stored; the scan goes back to capturing with its evidence intact.
+      if (r.failure) throw aiScanError(r.failure);
+    }
   }
 
   stages.set({

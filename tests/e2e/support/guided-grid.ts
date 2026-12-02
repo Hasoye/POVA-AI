@@ -47,6 +47,23 @@ async function choose(page: Page, slot: string, file: Parameters<ReturnType<Page
   await (await chooser).setFiles(file as never);
 }
 
+/** Guidance is plain left-aligned text above the grid; no panel or extra upload button under it (Phase 36). */
+export async function expectGuidanceAbove(page: Page, title: string | RegExp, reason: string) {
+  const g = page.getByTestId("upload-guidance");
+  await expect(g.getByTestId("next-title")).toHaveText(title);
+  await expect(g.getByTestId("next-reason")).toHaveText(reason);
+  const [gb, grid] = [await g.boundingBox(), await page.getByTestId("view-grid").boundingBox()];
+  expect(gb && grid && gb.y + gb.height <= grid.y + 1).toBe(true);
+  const st = await g.getByTestId("next-title").evaluate((e) => ({ size: parseFloat(getComputedStyle(e).fontSize), align: getComputedStyle(e).textAlign, bg: getComputedStyle(e.parentElement as HTMLElement).backgroundColor }));
+  const narrow = (page.viewportSize()?.width ?? 1440) <= 767;
+  expect(st.size).toBe(narrow ? 14 : 16); // the old panel heading was 16 / 18 px
+  expect(["left", "start"]).toContain(st.align);
+  expect(st.bg).toBe("rgba(0, 0, 0, 0)"); // no card or coloured background
+  await expect(page.getByTestId("next-action")).toHaveCount(0);
+  await expect(page.getByTestId("upload-button")).toHaveCount(0);
+  await expect(page.locator('[class*="nextRow"]')).toHaveCount(0);
+}
+
 export async function guidedGridScenario(page: Page, tag: string) {
   let uploads = 0, extracts = 0;
   page.on("request", (r) => {
@@ -65,6 +82,10 @@ export async function guidedGridScenario(page: Page, tag: string) {
 
   await choose(page, "front", FRONT);
   await expect(page.locator('[data-testid="view-card"][data-slot="front"]')).toBeVisible();
+  // Phase 36: the next step is text ABOVE the grid (left-aligned, heading 2px smaller than the old panel heading); the
+  // old panel under the grid and its second upload button are gone.
+  await expectGuidanceAbove(page, /^Next: Back of the/, "We need the barcode and manufacturer details.");
+  await page.screenshot({ path: `test-results/screens/phase36-${tag}-guidance-after-front.png`, fullPage: true });
   for (const k of ["left", "right", "top", "bottom"]) await expect(page.getByTestId(`slot-${k}`)).toHaveCount(0); // 19
   await choose(page, "back", BACK);
   await expect(page.locator('[data-testid="view-card"][data-slot="back"]')).toBeVisible();
@@ -75,6 +96,9 @@ export async function guidedGridScenario(page: Page, tag: string) {
     expect(await boxStyle(page, `slot-${k}`), k).toEqual(required);
   }
   expect(uploads).toBe(2); // 39: showing the boxes sends nothing
+  // Evidence suffices (Verify now) — the sides are offered as optional, never required.
+  await expect(page.getByTestId("verify-now")).toBeVisible();
+  await expectGuidanceAbove(page, "Next: Left of the package (optional)", "We need more details, if available.");
   const pos = async (id: string) => (await page.locator(id).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
   const f = await pos('[data-testid="view-card"][data-slot="front"]'), b = await pos('[data-testid="view-card"][data-slot="back"]');
   const l = await pos('[data-testid="slot-left"]'), r = await pos('[data-testid="slot-right"]');
@@ -96,6 +120,7 @@ export async function guidedGridScenario(page: Page, tag: string) {
   await expect(partial.locator('[data-detail="barcode"]')).toContainText("unclear");
   await expect(partial.getByTestId("view-guidance")).toHaveText("Reduce glare over the barcode");
   await expect(partial.getByTestId("replace-view")).toHaveText("Replace"); // never forced to retry
+  await expect(page.getByTestId("next-title")).toHaveText("Next: Right of the package (optional)"); // follows what's filled
 
   // 7, 8: washed out → unusable: one specific instruction, Retry on one line, delete visible.
   await choose(page, "right", await glossyPng(page, "rgb(205,205,210)", "washed.png", 0.3, 1));

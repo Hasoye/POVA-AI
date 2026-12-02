@@ -43,7 +43,9 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   await expect(page.getByTestId("verify-now")).toHaveCount(0); // not enough evidence yet
   await expect(page.getByTestId("next-title")).toHaveText(/^Next: Back of the/); // asks for the exact next view
   await expect(page.getByText("We need the barcode and manufacturer details.")).toBeVisible();
-  await expect(page.getByTestId("next-action")).toHaveText(/Upload back view/);
+  // Phase 36: the guidance is text above the grid; the Back box itself is the upload control (no second button).
+  await expect(page.getByTestId("next-action")).toHaveCount(0);
+  await expect(page.getByTestId("slot-back")).toContainText("Needed next");
   // Needed-next slot uses the same upload icon as every other upload action (no dotted circle).
   await expect(page.locator('[data-testid="slot-upload-icon"] img[src*="upload-purple"]')).toHaveCount(1);
   await expect(page.getByTestId("replace-view").first().locator('img[src*="upload-purple"]')).toHaveCount(1);
@@ -71,10 +73,13 @@ test("desktop: landing → upload → analysis → verify by phone → Strong Ma
   // Ready state: only a full-width Verify now — no success banner or extra copy.
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await expect(page.getByText(/We have enough to verify|You can still replace or remove/)).toHaveCount(0);
-  await expect(page.getByTestId("next-title")).toHaveCount(0); // stops asking once evidence suffices
+  // Evidence suffices: Verify now; the optional sides are suggested as optional, never required (Phase 36).
+  await expect(page.getByTestId("next-title")).toHaveText("Next: Left of the package (optional)");
+  await expect(page.getByTestId("next-reason")).toHaveText("We need more details, if available.");
   // Phase 35: beside the two-column view grid on wide screens (full width of its column), under it on narrow ones.
   const [cta, viewsRow] = [await page.getByTestId("verify-now").boundingBox(), await page.getByRole("list", { name: "Your product views" }).boundingBox()];
-  expect(cta && viewsRow && cta.x > viewsRow.x + viewsRow.width && Math.abs(cta.y - viewsRow.y) < 40).toBe(true);
+  const top = (await page.getByTestId("upload-guidance").boundingBox())?.y ?? viewsRow?.y ?? 0; // Phase 36: guidance heads the grid column
+  expect(cta && viewsRow && cta.x > viewsRow.x + viewsRow.width && Math.abs(cta.y - top) < 40).toBe(true);
   // Primary action is on screen without scrolling at laptop and desktop heights.
   for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width: w, height: h });
@@ -177,7 +182,7 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await expect(page.getByTestId("view-card")).toHaveCount(2);
   await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
   await expect(page.getByText("We couldn't read the barcode clearly. Upload a closer photo of the barcode.")).toBeVisible();
-  await expect(page.getByTestId("next-action")).toHaveText(/Upload barcode photo/);
+  await expect(page.getByTestId("next-closeup")).toHaveAttribute("aria-label", "Upload barcode photo");
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0);
   await expectNoManualBarcodeEntry(page);
@@ -185,7 +190,7 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
 
   // A second unreadable barcode photo: still asks for a photo; still no manual entry.
   let chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("next-action").click();
+  await page.getByTestId("next-closeup").click();
   await (await chooser).setFiles(blue);
   await expect(page.getByTestId("view-card")).toHaveCount(3);
   await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
@@ -195,7 +200,7 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   await expectNoManualBarcodeEntry(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  const next = await page.getByTestId("next-action").boundingBox();
+  const next = await page.getByTestId("next-closeup").boundingBox();
   expect(next && next.y + next.height <= 800, "next action visible with 3 views at 1280x800").toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: "test-results/screens/desktop-upload-barcode-repeated.png", fullPage: true });
@@ -219,11 +224,11 @@ test("desktop: unreadable barcode → closer barcode photo requested, never manu
   // More unreadable attempts (attempts are durable: replacing/removing photos never resets them). Once the barcode has
   // had its bounded attempts, the inspection is complete and verification is offered — the rules decide the outcome.
   chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("next-action").click();
+  await page.getByTestId("next-closeup").click();
   await (await chooser).setFiles(blue);
   await expect(page.getByTestId("verify-now")).toHaveCount(0);
   chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("next-action").click();
+  await page.getByTestId("next-closeup").click();
   await (await chooser).setFiles(blue);
   await expect(page.getByTestId("verify-now")).toBeVisible();
   await expect(page.getByTestId("continue-without-barcode")).toHaveCount(0);

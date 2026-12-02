@@ -126,6 +126,11 @@
   display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--surface-2);
   border-radius: var(--radius-md); padding: 14px 18px;
 }
+/* Phase 36: next-step guidance as plain text above the grid — left-aligned, no panel; heading 2px smaller than the
+   former panel heading (.nextTitle: 18px desktop / 16px phones → 16px / 14px), supporting text unchanged. */
+.guideText { display: flex; flex-direction: column; text-align: left; margin-bottom: 4px; }
+.guideTitle { font-family: var(--serif); font-weight: 500; font-size: 16px; letter-spacing: -0.32px; color: #000; text-align: left; }
+.guideText .nextReason { text-align: left; }
 .nextTitle { display: flex; align-items: center; gap: 8px; font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: -0.36px; color: #000; }
 .nextReason { color: var(--muted); font-size: 14px; line-height: 1.5; letter-spacing: -0.28px; margin-top: 4px; max-width: 520px; }
 
@@ -179,6 +184,7 @@
   .slotBtn { min-height: 180px; padding: 12px 8px; }
   .nextRow { flex-direction: column; align-items: stretch; padding: 14px; gap: 12px; }
   .nextTitle { font-size: 16px; }
+  .guideTitle { font-size: 14px; letter-spacing: -0.28px; }
   .nextReason { font-size: 13px; }
   .secondaryCta, .primaryCta { width: 100%; }
 }

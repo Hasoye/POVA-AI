@@ -25,7 +25,7 @@ for (const s of SIZES) {
       await page.getByTestId("file-input").setInputFiles(path.join(import.meta.dirname, "fixtures", "product.jpg"));
       await expect(page.locator('[data-evidence="product_identity"][data-captured="true"]')).toBeAttached();
       await expect(page.getByTestId("view-card")).toHaveCount(1);
-      await expect(page.getByTestId("next-action")).toBeVisible();
+      await expect(page.getByTestId("upload-guidance")).toBeVisible();
       await noHorizontalOverflow(page);
       await page.screenshot({ path: `test-results/screens/${s.name}-upload-front.png`, fullPage: true });
     } else {
@@ -45,7 +45,7 @@ for (const s of SIZES) {
       await page.locator('[data-testid="view-card"][data-view="back"]').getByTestId("remove-view").click();
       await page.getByTestId("file-input").setInputFiles(await solidPng(page, "#1e3fd0", "back.png", true));
       await expect(page.getByTestId("next-title")).toHaveText("One more detail needed: Barcode");
-      await expect(page.getByTestId("next-action")).toHaveText(/Upload barcode photo/);
+      await expect(page.getByTestId("next-closeup")).toHaveAttribute("aria-label", "Upload barcode photo");
       await expectNoManualBarcodeEntry(page);
       await noHorizontalOverflow(page);
       await page.screenshot({ path: `test-results/screens/${s.name}-upload-barcode-needed.png`, fullPage: true });

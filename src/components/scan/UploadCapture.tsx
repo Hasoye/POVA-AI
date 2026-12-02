@@ -208,13 +208,30 @@ export function UploadCapture(props: {
   // The required view to ask for next (front, then back); after both, the server's next needed detail.
   const neededRequired = missingRequired[0] ?? null;
 
+  // ---------------------------------------------------------------- next-step guidance (Phase 36)
+  // Shown as text ABOVE the grid once a photo is in (no separate panel, no second upload button: each box uploads).
+  // A side, top or bottom the inspection would like maps onto that optional box — named "(optional)", never required.
+  // A specific close-up (barcode, manufacturer, expiry, a closer back…) keeps its own targeted box after the grid.
+  const SIDE_OF: Partial<Record<string, SlotKey[]>> = { side: ["left", "right"], top: ["top"], cap: ["top"], seal: ["top"], bottom: ["bottom"] };
+  const sideFor = (view: string | undefined): SlotKey | null => (SIDE_OF[view ?? ""] ?? []).find((k) => !filled(k)) ?? null;
+  const serverSide = !neededRequired && next && !sufficient ? sideFor(next.view) : null;
+  const closeUp = !neededRequired && !sufficient && !retake && next && !SIDE_OF[next.view] ? next : null;
+  const firstEmptySide = OPTIONAL_SIDES.find((k) => !filled(k)) ?? null;
+  const guidance: { title: string; reason: string | null; optional: boolean } | null =
+    empty || retake ? null
+      : neededRequired ? (next && next.view === neededRequired ? { title: next.title, reason: next.reason, optional: false } : { title: `Next: ${slotLabel(neededRequired)} of the product`, reason: null, optional: false })
+        : closeUp ? { title: closeUp.title, reason: closeUp.reason, optional: false }
+          : serverSide ? { title: `Next: ${slotLabel(serverSide)} of the package (optional)`, reason: next?.reason ?? null, optional: true }
+            : sidesOpen && firstEmptySide ? { title: `Next: ${slotLabel(firstEmptySide)} of the package (optional)`, reason: "We need more details, if available.", optional: true }
+              : null;
+
   /** An empty view box — the same box for every view; only the label differs ("Left (optional)"). */
   function box(k: SlotKey) {
     const required = k === "front" || k === "back";
     const first = required && neededRequired === k;
     return (
       <li key={`slot-${k}`} className={`${styles.view} ${styles.slot}`} data-testid={`slot-${k}`} data-optional={!required || undefined}>
-        <button className={styles.slotBtn} onClick={() => pick(null, k)} disabled={working}
+        <button className={styles.slotBtn} onClick={() => pick(null, k, k === serverSide && next ? next.request : null)} disabled={working}
           aria-label={required ? `Add ${slotLabel(k).toLowerCase()} photo` : `Add ${slotLabel(k).toLowerCase()} photo (optional)`}>
           <span className={styles.slotIcon} data-testid={first ? "slot-upload-icon" : undefined}><UploadIcon size={22} /></span>
           <span className={styles.viewLabel}>{required ? slotLabel(k) : `${slotLabel(k)} (optional)`}</span>
@@ -305,6 +322,12 @@ export function UploadCapture(props: {
 
         <div className={styles.work}>
             <div className={styles.gridCol}>
+            {guidance && (
+              <div className={styles.guideText} aria-live="polite" data-testid="upload-guidance" data-optional={guidance.optional || undefined}>
+                <h2 className={styles.guideTitle} data-testid="next-title">{guidance.title}</h2>
+                {guidance.reason && <p className={styles.nextReason} data-testid="next-reason">{guidance.reason}</p>}
+              </div>
+            )}
             {/* Phase 35: one two-column grid in a fixed order. Each cell is the photo's card, or the same upload box. */}
             <ul className={styles.views} aria-label="Your product views" data-testid="view-grid">
               {(sidesOpen ? GRID : GRID.slice(0, 2)).flatMap((k) => {
@@ -316,12 +339,12 @@ export function UploadCapture(props: {
               {/* Photos outside the six views (e.g. a close-up the inspection asked for). */}
               {ordered.filter((v) => !GRID.includes(slotOf(v))).map(card)}
               {busy?.kind === "upload" && !GRID.includes(busy.slot) && pendingCard(busy.slot)}
-              {/* Front and back in, evidence still short: the server's next needed view. */}
-              {!sufficient && !retake && !neededRequired && next && busy?.kind !== "upload" && (
+              {/* Front and back in, evidence still short, and a specific close-up is needed: its own targeted box. */}
+              {closeUp && busy?.kind !== "upload" && (
                 <li className={`${styles.view} ${styles.slot}`}>
-                  <button className={styles.slotBtn} onClick={() => pick(null, "detail", next.request)} disabled={working} aria-label={next.action}>
+                  <button className={styles.slotBtn} onClick={() => pick(null, "detail", closeUp.request)} disabled={working} aria-label={closeUp.action} data-testid="next-closeup">
                     <span className={styles.slotIcon} data-testid="slot-upload-icon"><UploadIcon size={22} /></span>
-                    <span className={styles.viewLabel}>{next.slotLabel}</span>
+                    <span className={styles.viewLabel}>{closeUp.slotLabel}</span>
                     <span className={styles.slotHint}>Needed next</span>
                   </button>
                 </li>
@@ -331,12 +354,13 @@ export function UploadCapture(props: {
             </div>
             {/* Wide screens: the next step / Verify now sits beside the grid, so it stays in view as the grid grows. */}
 
+            {(sufficient || (empty && next)) && (
             <div className={styles.guide} aria-live="polite">
               {sufficient ? (
                 <button className={`${styles.primaryCta} ${styles.block}`} onClick={props.onVerify} disabled={working} data-testid="verify-now">
                   Verify now <img src="/figma/arrow-right-white.svg" width={20} height={20} alt="" />
                 </button>
-              ) : retake ? null /* the unclear photo's card carries its reason and its Retry */ : next ? (
+              ) : next ? ( /* initial state only (before the first photo): unchanged */
                 <div className={styles.nextRow}>
                   <div>
                     <h2 className={styles.nextTitle} data-testid="next-title">{neededRequired && next.view !== neededRequired ? `Next: ${slotLabel(neededRequired)} of the product` : next.title}</h2>
@@ -348,6 +372,7 @@ export function UploadCapture(props: {
                 </div>
               ) : null}
             </div>
+            )}
         </div>
         {error && <p className={styles.error} role="alert">{error}</p>}
         <p className="sr-only" aria-live="polite">{announce}</p>

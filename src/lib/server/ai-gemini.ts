@@ -43,7 +43,27 @@ export function toGeminiSchema(node: unknown): unknown {
 
 const schemaOf = (s: z.ZodType) => toGeminiSchema(z.toJSONSchema(s)) as Record<string, unknown>;
 const FRAME_SCHEMA = schemaOf(FrameAnalysis);
-const COMPARE_SCHEMA = schemaOf(AiComparisonOutput);
+/**
+ * Phase 36: the comparison's response schema is SENT without size/format bounds (minItems, maxItems, minLength,
+ * maxLength, pattern). It is the only schema with bounded arrays nested three deep (versions × mismatches × image ids),
+ * and Google documents that large array bounds and nesting make a schema "complex" enough to be refused with
+ * HTTP 400 INVALID_ARGUMENT. Nothing is relaxed: the answer is still validated strictly against AiComparisonOutput
+ * (every bound included) before the engine sees it, and an answer outside the bounds is a malformed answer, as before.
+ * The frame (live camera / upload) and extraction schemas are unchanged.
+ */
+export function transportSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(transportSchema);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (["minItems", "maxItems", "minLength", "maxLength", "pattern"].includes(k)) continue;
+    out[k] = k === "properties" && v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([name, sub]) => [name, transportSchema(sub)]))
+      : transportSchema(v);
+  }
+  return out;
+}
+const COMPARE_SCHEMA = transportSchema(schemaOf(AiComparisonOutput)) as Record<string, unknown>;
 const EXTRACT_SCHEMA = schemaOf(ReferenceExtraction);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -120,11 +140,11 @@ export function createGeminiProvider(cfg: { apiKey: string; model: string; baseU
         candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
         promptFeedback?: { blockReason?: string };
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number };
-        error?: { status?: string };
+        error?: { status?: string; message?: string };
       } | null;
       if (!res.ok) {
         const f = classifyHttp(res.status, payload, res.headers.get("retry-after"));
-        logAttempt(op, model, f, Date.now() - t0, payload?.error?.status);
+        logAttempt(op, model, f, Date.now() - t0, payload?.error?.status, res.status === 400 && payload?.error?.message ? providerReason(payload.error.message, [cfg.apiKey]) : undefined);
         done(f);
         if (await again(f)) continue;
         return { ok: false, error: `provider_http_${res.status}`, failure: f };
@@ -206,6 +226,26 @@ export function createGeminiProvider(cfg: { apiKey: string; model: string; baseU
 }
 
 /** One line per failed attempt: operation, model, classification, duration. Never the key, URL, body or image. */
-function logAttempt(op: string, model: string, f: AiFailure, ms: number, providerStatus?: string) {
-  console.error(`[ai:gemini] ${op} model=${model} ${f.diag} code=${f.code}${providerStatus ? ` provider_status=${String(providerStatus).replace(/[^A-Z_]/g, "").slice(0, 40)}` : ""} ms=${ms}`);
+function logAttempt(op: string, model: string, f: AiFailure, ms: number, providerStatus?: string, providerMessage?: string) {
+  const reason = providerMessage ? ` reason="${providerMessage}"` : "";
+  console.error(`[ai:gemini] ${op} model=${model} ${f.diag} code=${f.code}${providerStatus ? ` provider_status=${String(providerStatus).replace(/[^A-Z_]/g, "").slice(0, 40)}` : ""}${reason} ms=${ms}`);
+}
+
+/**
+ * Phase 36: the provider's OWN explanation of an HTTP 400 (e.g. which request field it refused), so the next
+ * "AI-400" can be diagnosed from the server log. Sanitised: one line, at most 200 characters, no URLs, no key-like or
+ * long base64-like strings, no quotes. It never contains the request body or an image.
+ */
+export function providerReason(message: string, secrets: string[] = []): string {
+  let m = String(message);
+  for (const k of secrets) if (k && k.length >= 4) m = m.split(k).join("[key]"); // the configured key, verbatim
+  return m
+    .replace(/https?:\/\/\S+/g, "[url]")
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[key]")
+    .replace(/(key|token|secret)\s*[=:]\s*\S+/gi, "$1=[redacted]")
+    .replace(/[A-Za-z0-9+/=_-]{40,}/g, "[data]")
+    .replace(/["\\]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
 }

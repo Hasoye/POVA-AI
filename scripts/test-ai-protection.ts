@@ -28,7 +28,9 @@ const problems: string[] = [];
 const check = (ok: boolean, msg: string) => { if (!ok) problems.push(msg); console.log(`${ok ? "  ok" : "  FAIL"} - ${msg}`); };
 
 // ---------------------------------------------------------------- mock Gemini
-type Mode = { models: number; generate: "ok" | number | "malformed-once" | "compare-503"; retryAfter?: string };
+type Mode = { models: number; generate: "ok" | number | "malformed-once" | "compare-503" | "compare-400"; retryAfter?: string };
+/** Phase 36: what each comparison request carried (scan photo ids, empty images, schema bounds, size). */
+const compareSeen: { scanIds: string[]; emptyImages: number; boundedSchema: boolean; bytes: number }[] = [];
 let mode: Mode = { models: 200, generate: "ok" };
 const calls = { models: 0, generate: 0, frame: 0, compare: 0, extract: 0 };
 let malformedServed = false;
@@ -39,6 +41,16 @@ async function frameAnswer(b64: string) {
   let blue = 0;
   for (let i = 0; i < data.length; i += 3) if ((data[i + 2] ?? 0) > (data[i] ?? 0) + 80) blue++;
   const back = blue / (data.length / 3) > 0.08;
+  // Phase 36: a large magenta mark = a reflection over part of the label: the model reports glare but still reads
+  // what is legible (a partially readable photo).
+  let magenta = 0;
+  for (let i = 0; i < data.length; i += 3) if ((data[i] ?? 0) > 200 && (data[i + 1] ?? 0) < 70 && (data[i + 2] ?? 0) > 200) magenta++;
+  const glare = magenta / (data.length / 3) > 0.15;
+  if (glare) return back
+    ? { issues: ["glare"], found: ["barcode", "manufacturer"], packagingType: "box_carton", packagingConfidence: "high", surfaces: [{ surface: "back", confidence: "high", visibility: "full" }],
+        barcode: "6151100000017", observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: "500 ml", manufacturer: "Demo Dairy Ltd" } }
+    : { issues: ["glare"], found: ["product_identity", "packaging"], packagingType: "box_carton", packagingConfidence: "high", surfaces: [{ surface: "front", confidence: "high", visibility: "full" }],
+        barcode: null, observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: "500 ml", manufacturer: null } };
   return back
     ? { issues: [], found: ["barcode", "manufacturer", "batch_expiry"], packagingType: "box_carton", packagingConfidence: "high", surfaces: [{ surface: "back", confidence: "high", visibility: "full" }],
         barcode: "6151100000017", observed: { brand: "Demo Dairy", productName: "Yoghurt Drink", netContent: "500 ml", manufacturer: "Demo Dairy Ltd" } }
@@ -75,10 +87,20 @@ const mock = createServer((req: IncomingMessage, res: ServerResponse) => {
         securityMarkings: [], regulatoryMarkings: [], otherIdentifiers: [] };
       return send(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(x) }] }, finishReason: "STOP" }] });
     }
-    if (isFrame) calls.frame++; else calls.compare++;
+    if (isFrame) calls.frame++; else {
+      calls.compare++;
+      const ps = b.contents[0]?.parts ?? [];
+      compareSeen.push({
+        scanIds: ps.filter((p) => p.text?.startsWith("SCAN IMAGE id=")).map((p) => (p.text ?? "").slice("SCAN IMAGE id=".length)),
+        emptyImages: ps.filter((p) => p.inline_data && !p.inline_data.data).length,
+        boundedSchema: /"(minItems|maxItems|minLength|maxLength|pattern)"/.test(JSON.stringify(b.generationConfig.responseJsonSchema ?? {})),
+        bytes: body.length
+      });
+    }
     const g = mode.generate;
     if (typeof g === "number") return send(g, { error: { code: g, status: g === 404 ? "NOT_FOUND" : g === 429 ? "RESOURCE_EXHAUSTED" : "UNAVAILABLE", message: `models/x is not found for API version v1beta, or is not supported for generateContent. key=${KEY}` } }, mode.retryAfter ? { "retry-after": mode.retryAfter } : {});
     if (g === "compare-503" && !isFrame) return send(503, { error: { status: "UNAVAILABLE" } });
+    if (g === "compare-400" && !isFrame) return send(400, { error: { code: 400, status: "INVALID_ARGUMENT", message: `Request contains an invalid argument. key=${KEY}` } });
     if (g === "malformed-once" && !malformedServed) { malformedServed = true; return send(200, { candidates: [{ content: { parts: [{ text: "definitely not json" }] } }] }); }
     const parts = b.contents[0]?.parts ?? [];
     let out: unknown;
@@ -122,7 +144,14 @@ async function stopApp() {
   await new Promise((r) => p.once("exit", r));
 }
 const sql = postgres(withDb("postgres"), { onnotice: () => undefined, max: 1 });
+/** The same photo with a large magenta reflection over part of it (≈30% of the frame). */
+async function withGlare(bytes: Buffer) {
+  const m = await sharp(bytes).metadata();
+  const w = m.width ?? 1000, h = m.height ?? 1000;
+  return sharp(bytes).composite([{ input: { create: { width: Math.round(w * 0.6), height: Math.round(h * 0.6), channels: 3 as const, background: "#ff20ff" } }, left: 0, top: 0 }]).jpeg({ quality: 85 }).toBuffer();
+}
 async function resetCounters() {
+  compareSeen.length = 0;
   const db = postgres(DB_URL, { onnotice: () => undefined, max: 1 });
   await db`delete from public.rate_limits where bucket like 'ai:%'`;
   await db.end();
@@ -141,11 +170,11 @@ class Client {
     return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
   }
   async scan() { const r = await this.req("/api/scans", { method: "POST" }); return r.body.scanId as string; }
-  upload(scanId: string, bytes: Buffer, key?: string) {
+  upload(scanId: string, bytes: Buffer, key?: string, source: "camera" | "gallery" = "camera", hint = "show_front") {
     const fd = new FormData();
     fd.set("file", new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }), "p.jpg");
-    fd.set("source", "camera");
-    fd.set("hint", "show_front");
+    fd.set("source", source);
+    fd.set("hint", hint);
     return this.req(`/api/scans/${scanId}/images`, { method: "POST", body: fd, headers: key ? { "idempotency-key": key } : {} });
   }
 }
@@ -317,6 +346,78 @@ async function main() {
     check(v.status === 429 && v.body.error === "ai_budget_exhausted", `verification refused: ai_budget_exhausted (got ${v.status} ${v.body.error})`);
     check(calls.compare === 0 && s?.results === 0 && s?.status === "capturing", "no comparison request, no verdict, scan kept");
   }, { AI_BUDGET_PER_DAY: "5" });
+
+  await scenario("12. Upload verification answered with HTTP 400 (the AI-400 report): classified, never retried, nothing stored, photos kept; after the fix an explicit retry verifies", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    check((await c.upload(id, FRONT, undefined, "gallery", "show_front")).status === 200, "front uploaded (gallery)");
+    const back = await c.upload(id, BACK, undefined, "gallery", "show_back_label");
+    check(back.status === 200 && (back.body as { sufficient?: boolean }).sufficient === true, "back uploaded; evidence sufficient");
+    mode = { models: 200, generate: "compare-400" };
+    const v = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    check(v.status >= 400 && (v.body as { diag?: string }).diag === "AI-400", `verification → error with code AI-400 (got ${v.status} ${String(v.body.error)} ${String((v.body as { diag?: string }).diag)})`);
+    check(calls.compare === 1, `HTTP 400 is never retried: exactly one comparison request (got ${calls.compare})`);
+    const sent = compareSeen[0];
+    check(!!sent && sent.scanIds.length === 2 && sent.emptyImages === 0, `the request carried both photos and no empty image (${sent?.scanIds.length} photos, ${sent?.emptyImages} empty)`);
+    check(!!sent && !sent.boundedSchema, "the comparison schema was sent without size/format bounds (Phase 36)");
+    check(!!sent && sent.bytes < 20_000_000, `request size within the provider's 20 MB inline limit (${Math.round((sent?.bytes ?? 0) / 1024)} KB)`);
+    const reasonLine = appLog.split("\n").find((l) => l.includes("[ai:gemini] compare")) ?? "";
+    check(/AI-400 .*reason="Request contains an invalid argument\. key=\[(key|redacted)\]"/.test(reasonLine) && !appLog.includes(KEY), `the provider's reason is in the server log, key redacted (${reasonLine.replace(/^.*reason=/, "reason=").slice(0, 120)})`);
+    const db = postgres(DB_URL, { max: 1 });
+    const [s] = await db<{ status: string; results: number; images: number }[]>`select status, (select count(*)::int from public.verification_results where scan_id = ${id}) as results,
+      (select count(*)::int from public.scan_images where scan_id = ${id}) as images from public.scans where id = ${id}`;
+    check(s?.status === "capturing" && s?.results === 0 && s?.images === 2, `no result stored, scan back to capturing, both photos kept (${s?.status}, ${s?.results}, ${s?.images})`);
+    // The circuit breaker is unchanged: a configuration-class failure stops further requests on this server …
+    const blocked = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    check(blocked.status >= 400 && calls.compare === 1, `while unresolved, a second Verify now sends nothing (got ${blocked.status}, ${calls.compare} requests)`);
+    // … until the cause is fixed and deployed (a new server process): the same scan then verifies, no re-upload.
+    mode = { models: 200, generate: "ok" };
+    await startApp();
+    const again = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    const [s2] = await db<{ results: number; sessions: number }[]>`select (select count(*)::int from public.verification_results where scan_id = ${id}) as results`;
+    await db.end();
+    check(again.status === 200 && s2?.results === 1, `explicit retry after the fix verifies the same scan (status ${again.status})`);
+  });
+
+  await scenario("13. Authenticity exclusion (Phase 35/36): a partially readable upload identifies, but is never sent to the comparison", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const front = await c.upload(id, await withGlare(FRONT), undefined, "gallery", "show_front");
+    const frontId = (front.body as { lastImage?: { id: string } }).lastImage?.id ?? "";
+    const frontView = (front.body as { images?: { id: string; state?: string; usable: boolean }[] }).images?.find((i) => i.id === frontId);
+    check(frontView?.state === "partial" && frontView.usable === true, `glare front kept as partially readable (${frontView?.state})`);
+    const back = await c.upload(id, BACK, undefined, "gallery", "show_back_label");
+    const backId = (back.body as { lastImage?: { id: string } }).lastImage?.id ?? "";
+    check((back.body as { sufficient?: boolean }).sufficient === true, "evidence sufficient (identity from the partial front, details from the back)");
+    const v = await c.req(`/api/scans/${id}/analyze`, { method: "POST" });
+    check(v.status === 200, `verification completes (got ${v.status})`);
+    const sent = compareSeen.at(-1);
+    check(!!sent && sent.scanIds.includes(backId) && !sent.scanIds.includes(frontId), `comparison got the clear back only, never the partial front (sent ${sent?.scanIds.length})`);
+    const db = postgres(DB_URL, { max: 1 });
+    const [ev] = await db<{ n: number }[]>`select count(*)::int as n from public.scan_evidence where image_id = ${frontId} and item = 'product_identity'`;
+    const [s] = await db<{ variant: string | null; results: number }[]>`select variant_id as variant, (select count(*)::int from public.verification_results where scan_id = ${id}) as results from public.scans where id = ${id}`;
+    check((ev?.n ?? 0) === 1 && !!s?.variant && s.results === 1, "the partial front's product identity counted; the product was identified; one result stored");
+
+    // Only partially readable photos: no comparison request at all, and never a positive verdict.
+    const c2 = new Client();
+    const id2 = await c2.scan();
+    await c2.upload(id2, await withGlare(FRONT), undefined, "gallery", "show_front");
+    const b2 = await c2.upload(id2, await withGlare(BACK), undefined, "gallery", "show_back_label");
+    const before = calls.compare;
+    const v2 = await c2.req(`/api/scans/${id2}/analyze`, { method: "POST" });
+    const [r2] = await db<{ verdict: string | null }[]>`select verdict::text as verdict from public.verification_results where scan_id = ${id2}`;
+    await db.end();
+    check(calls.compare === before, `no comparison request when no clear photo remains (${calls.compare - before} sent)`);
+    check(v2.status !== 200 || (r2?.verdict !== "strong_match" && r2?.verdict !== "verified_by_manufacturer"), `never a positive verdict from partial photos (${v2.status}, ${r2?.verdict ?? "no result"}, eligible=${String((b2.body as { sufficient?: boolean }).sufficient)})`);
+  });
+
+  await scenario("14. The live camera path is unchanged: a camera photo with the same reflection is still rejected", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const r = await c.upload(id, await withGlare(FRONT), undefined, "camera", "show_front");
+    const img = (r.body as { lastImage?: { usable: boolean; issues: string[] } }).lastImage;
+    check(r.status === 200 && img?.usable === false && img.issues.includes("glare"), `camera photo with glare → unusable, as before (${img?.usable}, ${img?.issues.join(",")})`);
+  });
 
   await scenario("11. Admin registration reads: admin only, one request per photo set (reused), own daily budget", async () => {
     const anon = new Client();

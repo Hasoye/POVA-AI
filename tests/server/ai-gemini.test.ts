@@ -238,3 +238,43 @@ describe("Gemini adapter: AI-assisted reference reading (admin registration)", (
     expect(out).toBeNull();
   });
 });
+
+describe("Phase 36 — comparison request (the 'Verify now' AI-400 investigation)", () => {
+  it("the comparison schema is sent without size/format bounds; the frame schema (live camera) is unchanged", async () => {
+    const frames = fakeFetch([() => ({ json: answer({}) }), () => ({ json: answer({}) })]);
+    await createGeminiProvider({ apiKey: "k", model: "gemini-3.5-flash-lite", fetchFn: frames.fn, sleepFn: noWait }).analyzeFrame("AAAA", null, hooks([], 0));
+    const frameSchema = JSON.stringify((JSON.parse(String(frames.calls[0]?.init.body)) as { generationConfig: { responseJsonSchema: unknown } }).generationConfig.responseJsonSchema);
+    const { FrameAnalysis } = await import("@/lib/server/ai-shared");
+    const { z } = await import("zod");
+    expect(frameSchema).toBe(JSON.stringify(toGeminiSchema(z.toJSONSchema(FrameAnalysis)))); // exactly as before
+    expect(frameSchema).toMatch(/"maxItems"/);
+
+    const http = fakeFetch([() => ({ json: answer(comparison) })]);
+    const out = await createGeminiProvider({ apiKey: "k", model: "gemini-3.5-flash-lite", fetchFn: http.fn, sleepFn: noWait }).compare(ctx, hooks([]));
+    expect(out.ok).toBe(true);
+    const schema = JSON.stringify((JSON.parse(String(http.calls[0]?.init.body)) as { generationConfig: { responseJsonSchema: unknown } }).generationConfig.responseJsonSchema);
+    expect(schema).not.toMatch(/"minItems"|"maxItems"|"minLength"|"maxLength"|"pattern"/);
+    expect(schema).toMatch(/"additionalProperties":false/); // structure kept
+    expect(schema).toMatch(/"required"/);
+    expect(schema).toMatch(/"enum":\["strong_match","review_recommended","major_mismatch","unable_to_verify"\]/);
+  });
+  it("validation is NOT relaxed: an answer breaking a bound (e.g. 41 mismatches) is still rejected", async () => {
+    const tooMany = { ...comparison, versionComparisons: [{ ...comparison.versionComparisons[0], mismatches: Array.from({ length: 41 }, () => ({ group: "text", field: "x", observed: "a", expected: "b", aiSeverity: "minor", imageIds: ["img1"] })) }] };
+    const http = fakeFetch([() => ({ json: answer(tooMany) }), () => ({ json: answer(tooMany) })]);
+    const out = await createGeminiProvider({ apiKey: "k", model: "gemini-3.5-flash-lite", fetchFn: http.fn, sleepFn: noWait }).compare(ctx, hooks([]));
+    expect(out.ok).toBe(false);
+  });
+  it("an HTTP 400 is classified AI-400 (configuration), never retried, and its sanitised reason is logged", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const http = fakeFetch([() => ({ status: 400, json: { error: { code: 400, status: "INVALID_ARGUMENT", message: "Request contains an invalid argument: generation_config.response_schema too complex. key=AIzaSyFAKEFAKEFAKEFAKE see https://ai.google.dev/x" } } })]);
+    const seen: AttemptInfo[] = [];
+    const out = await createGeminiProvider({ apiKey: "k", model: "gemini-3.5-flash-lite", fetchFn: http.fn, sleepFn: noWait }).compare(ctx, hooks(seen, 3));
+    expect(out).toMatchObject({ ok: false, error: "provider_http_400" });
+    expect(http.calls).toHaveLength(1); // no automatic retry, even with retries allowed
+    expect(seen[0]?.failure?.diag).toBe("AI-400");
+    const line = String(err.mock.calls.at(-1)?.[0]);
+    expect(line).toMatch(/compare .*AI-400 .*provider_status=INVALID_ARGUMENT reason="Request contains an invalid argument: generation_config.response_schema too complex. key=\[redacted\]/);
+    expect(line).not.toMatch(/AIza|https?:/);
+    err.mockRestore();
+  });
+});
