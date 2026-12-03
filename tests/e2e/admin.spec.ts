@@ -57,7 +57,7 @@ test("admin: catalogue, reference trust workflow, intelligence, rules, audit", a
     expect(await help.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(24); // one line
   }
   await expect(page.locator('[data-testid="admin-nav-link"][aria-current="page"]')).toHaveText(["Overview"]);
-  await expect(page.getByTestId("admin-nav-link")).toHaveText(["Overview", "Products", "Trusted References", "Scan Reviews", "Product Requests", "Intelligence", "Settings", "Activity Log"]);
+  await expect(page.getByTestId("admin-nav-link")).toHaveText(["Overview", "Products", "Trusted References", "Scan Reviews", "Product Requests", "Intelligence", "Cost & profitability", "Settings", "Activity Log"]);
 
   // Products: one simple form creates manufacturer → product → variant → packaging version → Pending reference together.
   await page.goto("/admin/catalogue");
@@ -291,6 +291,7 @@ test("review queue: a user report is reviewed and closed; reviewer has no admin-
   await expect(page.getByTestId("admin-who")).toContainText("Reviewer");
   await expect(page.getByRole("link", { name: "Settings" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Activity Log" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Cost & profitability" })).toHaveCount(0);
   await page.goto("/admin/rules");
   await expect(page.getByTestId("flash-error")).toContainText("admins only");
   await page.goto("/admin/catalogue");

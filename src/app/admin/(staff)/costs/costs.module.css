@@ -1,0 +1,55 @@
+/* Phase 40A Cost & profitability — page-local additions on top of admin.module.css (no existing style changed). */
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpi { background: #fff; border: 1px solid var(--border-2); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kpiValue { font-family: var(--serif); font-size: 24px; letter-spacing: -0.4px; color: #000; font-variant-numeric: tabular-nums; }
+.kpiLabel { font-size: 13px; color: #1f1f1f; }
+.kpiSub { font-size: 12px; color: var(--muted); }
+.up { color: var(--red); }
+.down { color: var(--green); }
+.banner { border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px; line-height: 1.55; }
+.bannerWarn { background: var(--amber-bg); color: var(--amber); }
+.bannerInfo { background: var(--purple-50); color: #3b1d75; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table th { text-align: left; font-weight: 500; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table th.num { text-align: right; }
+.table td { padding: 9px 10px; border-bottom: 1px solid var(--border-2); vertical-align: top; }
+.table tfoot td { font-weight: 500; border-bottom: 0; }
+.twoCol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.label { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+
+/* Trend chart: HTML bars (stacked consumer + admin), per-bar hover/focus tooltip, table view below. */
+.chart { --s1: #6d28d9; --s2: #f47230; position: relative; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: #3d3a3a; margin-bottom: 8px; flex-wrap: wrap; }
+.plot { display: grid; grid-template-columns: 56px 1fr; gap: 8px; height: 200px; }
+.yaxis { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted-2); text-align: right; font-variant-numeric: tabular-nums; }
+.bars { position: relative; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border); background-image: linear-gradient(var(--border-2) 1px, transparent 1px); background-size: 100% 25%; }
+.col { position: relative; flex: 1 1 0; min-width: 3px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; outline: none; }
+.col:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; border-radius: 4px; }
+.seg1 { background: var(--s1); border-radius: 0 0 0 0; }
+.seg2 { background: var(--s2); }
+.col > :first-child { border-radius: 4px 4px 0 0; }
+.col:hover .seg1, .col:focus-visible .seg1 { filter: brightness(1.15); }
+.tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 2; display: none; background: #1f1f1f; color: #fff; font-size: 12px; line-height: 1.45; padding: 8px 10px; border-radius: var(--radius-sm); white-space: nowrap; pointer-events: none; }
+.col:hover .tip, .col:focus-visible .tip { display: block; }
+.col:first-child .tip, .col:nth-child(2) .tip { left: 0; transform: none; }
+.col:last-child .tip, .col:nth-last-child(2) .tip { left: auto; right: 0; transform: none; }
+.xaxis { display: flex; justify-content: space-between; margin-left: 64px; font-size: 11px; color: var(--muted-2); margin-top: 4px; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+
+.formGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 14px; }
+.formGrid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.wide { grid-column: 1 / -1; }
+.state { display: inline-flex; align-items: center; gap: 6px; }
+
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .twoCol { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .plot { height: 160px; grid-template-columns: 44px 1fr; }
+  .xaxis { margin-left: 52px; }
+  .tableWrap { overflow-x: auto; }
+}
+@media (max-width: 420px) { .kpis { grid-template-columns: 1fr; } }
+.tableWrap { width: 100%; overflow-x: auto; }

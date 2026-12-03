@@ -221,3 +221,28 @@ server); protection itself is tested by the script above. None of these send any
 - Latency method (local, isolated DB, dev providers): a TCP proxy between the app and Postgres adds a fixed one-way
   delay (0 / 15 / 35 ms) to model app↔database distance; one scripted journey (create → 2 photos → analyze → code →
   result page) timed over 5–7 runs, medians reported. Hosted (Vercel ↔ Supabase) latency itself was NOT measured.
+
+## Phase 40A — AI cost analytics (2026-12-03, review corrections v2)
+
+No test makes a live Gemini request; everything runs on local databases.
+
+- `tests/server/cost-analytics.test.ts` (unit): usage metadata kept as reported (also on error responses), missing fields
+  unknown; the cost engine; instrumentation through the real usage guard (successes, retries, failures, refusals,
+  consumer/admin separation, concurrency, dispatch-time stamps, analytics failures never interrupting verification,
+  permanent failures pausing recording without slowing later requests, server-cancelled timeouts never retried);
+  rate card and exchange rate chosen per attempt time, including a retry straddling a change; measurement classes
+  (historical, in progress, fully measured, genuinely zero, partial, missing records) and that historical or missing data
+  is never ₦0; readiness refusing favourable verdicts on incomplete data and counting only the post-instrumentation
+  population; package contribution against the executive report; the monthly plan's welcome-check acquisition cost,
+  other unsuccessful attempts, outstanding obligations, foreign-infrastructure VAT and provisional taxes.
+- `supabase/tests/30_cost_analytics_tests.sql` (`npm run test:db`): seeds (incl. the reconciled ₦120k + accountant fixed
+  costs), RLS, insert-only service role, no UPDATE/DELETE/TRUNCATE, duplicates ignored, backdating refused, actor checks,
+  history unchanged by new rates, Activity Log entries, and the admin-only reconciliation functions (anon, consumers and
+  reviewers refused; `rate_limits` itself stays unreadable).
+- `npm run test:ai-protection` (real server, mocked Gemini): provider requests = sent usage records in every scenario;
+  scenario 15 checks stored counts and cost, an unwritable analytics table (verification unaffected, one request per
+  photo, the photo not held up) and durable gap detection from the per-scan counter.
+- `node scripts/bench-ai-recording.ts` (optional, local): upload latency with analytics absent (BASELINE_DIR), working,
+  failing and blocked by a lock.
+- `tests/e2e/admin-costs.spec.ts`: access control, every section, measurement and recording-health panels, audited
+  assumption changes, invalid input refused.

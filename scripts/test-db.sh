@@ -11,3 +11,4 @@ $PSQL -d "$DB" -f supabase/tests/00_supabase_shim.sql
 for f in supabase/migrations/*.sql; do echo "migrate: $f"; $PSQL -d "$DB" -f "$f"; done
 $PSQL -d "$DB" -f supabase/tests/10_security_tests.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  /  /'
 $PSQL -d "$DB" -f supabase/tests/20_game_tests.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  /  /'
+$PSQL -d "$DB" -f supabase/tests/30_cost_analytics_tests.sql 2>&1 | sed 's/^psql:[^ ]* NOTICE:  /  /'

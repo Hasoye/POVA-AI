@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Information architecture (routes unchanged; labels follow the operator's work):
- * Overview · Products · Trusted References · Scan Reviews · Product Requests · Intelligence — then Settings · Activity Log.
+ * Overview · Products · Trusted References · Scan Reviews · Product Requests · Intelligence — then (admins) Cost & profitability · Settings · Activity Log.
  */
 export default async function StaffLayout({ children }: { children: ReactNode }) {
   const staff = await requireStaff();
@@ -25,7 +25,8 @@ export default async function StaffLayout({ children }: { children: ReactNode })
     { href: "/admin/intelligence", label: "Intelligence", match: ["/admin/intelligence"] }
   ];
   const system: NavItem[] = staff.isAdmin
-    ? [{ href: "/admin/rules", label: "Settings", match: ["/admin/rules"] }, { href: "/admin/audit", label: "Activity Log", match: ["/admin/audit"] }]
+    ? [{ href: "/admin/costs", label: "Cost & profitability", match: ["/admin/costs"] },
+       { href: "/admin/rules", label: "Settings", match: ["/admin/rules"] }, { href: "/admin/audit", label: "Activity Log", match: ["/admin/audit"] }]
     : [];
   return (
     <div className={styles.shell}>

@@ -1,9 +1,10 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ParsedAi } from "@/lib/verification/ai-output";
 import type { ReferenceExtraction } from "@/lib/references/extraction";
-import { ai, type AttemptHooks, type AttemptInfo, type CompareContext, type FrameAnalysis, type PreflightResult, type TokenUsage } from "./ai";
+import { ai, type AttemptHooks, type AttemptInfo, type CompareContext, type FrameAnalysis, type PreflightResult } from "./ai";
 import { aiFailure, type AiErrorCode, type AiFailure } from "./ai-errors";
+import { recordUsage, type UsageCategory, type UsageEvent, type UsageOutcome } from "./ai-usage-log";
 import { asService, type Tx } from "./db";
 import { serverEnv } from "./env";
 
@@ -194,35 +195,82 @@ const stats = {
   rateLimitEvents: 0,
   preflights: 0,
   durationsMs: [] as number[],
-  tokens: { input: 0, output: 0, thinking: 0, total: 0 } as TokenUsage
+  /** Sums of REPORTED counts only (a field the provider didn't report adds nothing and isn't treated as 0 elsewhere). */
+  tokens: { input: 0, output: 0, thinking: 0, total: 0 }
 };
 export function noteDuplicatePrevented() { stats.duplicatesPrevented += 1; }
 
 // ---------------------------------------------------------------- guarded calls
 const busy = new Set<string>();
 
-function hooksFor(op: AiOp, scanId: string | null, limits: AiLimits, last: { failure: AiFailure | null }): AttemptHooks {
+// ---------------------------------------------------------------- usage events (Phase 40A cost analytics)
+const CATEGORY: Record<AiOp, UsageCategory> = { frame: "consumer_frame", compare: "consumer_verify", extract: "admin_extract", probe: "admin_probe" };
+
+/** Maps a failure to the stored outcome vocabulary (no provider text, no diagnostics beyond the code). */
+export function usageOutcome(f: AiFailure | null | undefined, sent: boolean): UsageOutcome {
+  if (!f) return "success";
+  if (!sent) return f.code === "busy" ? "refused_busy" : f.kind === "budget" ? "refused_budget" : f.code === "circuit_open" || f.kind !== "config" ? "refused_circuit" : "config_error";
+  if (f.code === "blocked") return "blocked";
+  if (f.kind === "malformed") return "malformed";
+  if (f.kind === "rate_limit") return "rate_limited";
+  if (f.kind === "config") return "config_error";
+  if (f.code === "timeout") return "timeout";
+  if (f.code === "network") return "network";
+  return "provider_error";
+}
+
+/** Collects the attempts of ONE guarded call (original + retries + refusals) for a single awaited write. */
+class CallLog {
+  readonly callId = randomUUID();
+  readonly events: UsageEvent[] = [];
+  private attempt = 0;
+  private open = false;
+  private dispatchedAt: Date | null = null;
+  constructor(private category: UsageCategory, private scanId: string | null) {}
+  begin() { this.attempt += 1; this.open = true; this.dispatchedAt = null; }
+  /** The attempt passed the guard and goes to the provider now: its rate card is the one in force at this moment. */
+  dispatched() { this.dispatchedAt = new Date(); }
+  /** An attempt that ended: sent to the provider (with whatever usage it reported) or refused before sending. */
+  end(sent: boolean, retry: boolean, failure: AiFailure | null | undefined, ms: number | null, usage?: AttemptInfo["usage"]) {
+    if (!this.open) this.attempt += 1; // an adapter may refuse without asking before() (e.g. an invalid model id)
+    this.open = false;
+    const occurredAt = sent ? this.dispatchedAt ?? new Date(Date.now() - (ms ?? 0)) : new Date();
+    this.dispatchedAt = null;
+    this.events.push({
+      id: randomUUID(), callId: this.callId, attemptNo: Math.min(this.attempt, 10), isRetry: retry, category: this.category,
+      scanId: this.scanId, sent, outcome: usageOutcome(failure, sent), failureCode: failure?.code ?? null,
+      durationMs: ms, ...(sent && usage ? { usage } : {}), occurredAt
+    });
+  }
+}
+
+function hooksFor(op: AiOp, scanId: string | null, limits: AiLimits, last: { failure: AiFailure | null }, log: CallLog): AttemptHooks {
   return {
     maxRetries: limits.maxRetries,
     async before(retry) {
+      log.begin();
       const blocked = circuitBlock();
-      if (blocked) { stats.refused.circuit += 1; last.failure = blocked; return blocked; }
+      if (blocked) { stats.refused.circuit += 1; last.failure = blocked; log.end(false, retry, blocked, null); return blocked; }
       const over = await reserveAttempt(scanId, op, limits);
       if (over) {
         stats.refused[over] += 1;
         last.failure = aiFailure("budget_exhausted", { diag: `AI-BUDGET-${over.toUpperCase()}` });
+        log.end(false, retry, last.failure, null);
         return last.failure;
       }
       stats[op].attempts += 1;
       if (retry) stats[op].retries += 1;
+      log.dispatched();
       return null;
     },
     after(info) {
       recordOutcome(info);
+      log.end(info.sent, info.retry, info.ok ? null : info.failure ?? aiFailure("malformed_output"), info.sent ? info.ms : null, info.usage);
       if (!info.sent) { last.failure = info.failure ?? null; return; }
       stats.durationsMs.push(info.ms);
       if (stats.durationsMs.length > 500) stats.durationsMs.shift();
-      if (info.tokens) for (const k of ["input", "output", "thinking", "total"] as const) stats.tokens[k] += info.tokens[k];
+      const u = info.usage;
+      if (u) { stats.tokens.input += u.prompt ?? 0; stats.tokens.output += u.output ?? 0; stats.tokens.thinking += u.thinking ?? 0; stats.tokens.total += u.total ?? 0; }
       if (info.ok) { stats[op].succeeded += 1; last.failure = null; return; }
       stats[op].failed += 1;
       if (info.failure) {
@@ -235,21 +283,36 @@ function hooksFor(op: AiOp, scanId: string | null, limits: AiLimits, last: { fai
 }
 
 async function guarded<T>(op: AiOp, scanId: string | null, call: (hooks: AttemptHooks) => Promise<T>, opts: { budgetScan?: boolean } = {}): Promise<{ value: T; failure: AiFailure | null }> {
-  if (scanId && busy.has(scanId)) { stats.refused.busy += 1; return { value: null as T, failure: aiFailure("busy") }; }
-  // Fail fast while the circuit is open (no metadata call either). Read-only: the half-open slot is taken in hooks.before.
-  const c = currentCircuit();
-  if (c.open && Date.now() < c.until) { stats.refused.circuit += 1; return { value: null as T, failure: circuitBlock() ?? aiFailure("circuit_open") }; }
-  await preflight();
-  const pre = currentCircuit();
-  if (pre.open && Date.now() < pre.until) { stats.refused.circuit += 1; return { value: null as T, failure: circuitBlock() ?? aiFailure("circuit_open") }; }
-  if (scanId) busy.add(scanId);
+  // Phase 40A: every attempt of this call (and any refusal before sending) is written once, awaited, in `finally`.
+  // Consumer calls carry their scan session; admin calls never do. The write can't fail or slow the call beyond its
+  // bound (ai-usage-log.ts), and it sends nothing to the provider.
+  const log = new CallLog(CATEGORY[op], opts.budgetScan === false ? null : scanId);
+  const refuse = (f: AiFailure) => { log.begin(); log.end(false, false, f, null); return { value: null as T, failure: f }; };
   try {
-    const last = { failure: null as AiFailure | null };
-    const value = await call(hooksFor(op, opts.budgetScan === false ? null : scanId, aiLimits(), last));
-    return { value, failure: last.failure };
+    if (scanId && busy.has(scanId)) { stats.refused.busy += 1; return refuse(aiFailure("busy")); }
+    // Fail fast while the circuit is open (no metadata call either). Read-only: the half-open slot is taken in hooks.before.
+    const c = currentCircuit();
+    if (c.open && Date.now() < c.until) { stats.refused.circuit += 1; return refuse(circuitBlock() ?? aiFailure("circuit_open")); }
+    await preflight();
+    const pre = currentCircuit();
+    if (pre.open && Date.now() < pre.until) { stats.refused.circuit += 1; return refuse(circuitBlock() ?? aiFailure("circuit_open")); }
+    if (scanId) busy.add(scanId);
+    try {
+      const last = { failure: null as AiFailure | null };
+      const value = await call(hooksFor(op, opts.budgetScan === false ? null : scanId, aiLimits(), last, log));
+      return { value, failure: last.failure };
+    } finally {
+      if (scanId) busy.delete(scanId);
+    }
   } finally {
-    if (scanId) busy.delete(scanId);
+    const env = serverEnv();
+    await recordUsage(log.events, env.AI_PROVIDER, usageModel());
   }
+}
+
+/** The model recorded with usage: the adapter's normalised model id (never a key or URL). */
+function usageModel(): string {
+  try { return ai().modelVersion().slice(0, 80) || "unknown"; } catch { return "unknown"; }
 }
 
 /** Frame analysis for one candidate photo of a scan. */

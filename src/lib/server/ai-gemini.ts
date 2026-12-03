@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { AiComparisonOutput, parseAiOutput } from "@/lib/verification/ai-output";
-import type { AiProvider, AttemptHooks, CompareContext, PreflightResult, TokenUsage } from "./ai";
+import type { AiProvider, AttemptHooks, CompareContext, PreflightResult, ProviderUsage } from "./ai";
 import { aiFailure, classifyHttp, type AiFailure } from "./ai-errors";
 import { COMPARE_SYSTEM, FRAME_SYSTEM, FrameAnalysis, frameRequestNote } from "./ai-shared";
 import { EXTRACT_SYSTEM, ReferenceExtraction } from "@/lib/references/extraction";
@@ -115,7 +115,7 @@ export function createGeminiProvider(cfg: { apiKey: string; model: string; baseU
       const refused = await hooks?.before(retry);
       if (refused) return { ok: false, error: refused.code, failure: refused };
       const t0 = Date.now();
-      const done = (failure: AiFailure | null, tokens?: TokenUsage) => hooks?.after({ ok: !failure, failure: failure ?? undefined, ms: Date.now() - t0, retry, sent: true, tokens });
+      const done = (failure: AiFailure | null, usage?: ProviderUsage) => hooks?.after({ ok: !failure, failure: failure ?? undefined, ms: Date.now() - t0, retry, sent: true, ...(usage ? { usage } : {}) });
       const again = async (f: AiFailure) => {
         const delay = f.retryAfterMs ?? 1000 * 2 ** attempt;
         if ((f.kind === "transient" || f.kind === "malformed") && attempt < maxRetries && delay <= MAX_INLINE_WAIT_MS) { await wait(delay); return true; }
@@ -139,20 +139,18 @@ export function createGeminiProvider(cfg: { apiKey: string; model: string; baseU
       const payload = (await res.json().catch(() => null)) as {
         candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
         promptFeedback?: { blockReason?: string };
-        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number };
+        usageMetadata?: unknown;
         error?: { status?: string; message?: string };
       } | null;
       if (!res.ok) {
         const f = classifyHttp(res.status, payload, res.headers.get("retry-after"));
         logAttempt(op, model, f, Date.now() - t0, payload?.error?.status, res.status === 400 && payload?.error?.message ? providerReason(payload.error.message, [cfg.apiKey]) : undefined);
-        done(f);
+        // Phase 40A: an error response that still reports usage keeps it (cost analytics); none reported stays unknown.
+        done(f, readGeminiUsage(payload?.usageMetadata));
         if (await again(f)) continue;
         return { ok: false, error: `provider_http_${res.status}`, failure: f };
       }
-      const tokens = payload?.usageMetadata ? {
-        input: payload.usageMetadata.promptTokenCount ?? 0, output: payload.usageMetadata.candidatesTokenCount ?? 0,
-        thinking: payload.usageMetadata.thoughtsTokenCount ?? 0, total: payload.usageMetadata.totalTokenCount ?? 0
-      } : undefined;
+      const tokens = readGeminiUsage(payload?.usageMetadata);
       if (payload?.promptFeedback?.blockReason) {
         const f = aiFailure("blocked");
         done(f, tokens);
@@ -222,6 +220,22 @@ export function createGeminiProvider(cfg: { apiKey: string; model: string; baseU
         return { status: "unknown", diag: "AI-NET" };
       }
     }
+  };
+}
+
+/**
+ * Phase 40A: the provider's usageMetadata for one response, copied field by field. A field that is absent (or not a
+ * non-negative integer) stays null — unknown — and is never turned into 0 here. (Gemini's JSON omits zero-valued
+ * counts; the cost engine reconciles those against totalTokenCount instead of guessing.) No other part of the response
+ * is read or kept.
+ */
+export function readGeminiUsage(meta: unknown): ProviderUsage | undefined {
+  if (!meta || typeof meta !== "object") return undefined;
+  const m = meta as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 2_000_000_000 ? v : null);
+  return {
+    prompt: n(m.promptTokenCount), cached: n(m.cachedContentTokenCount), output: n(m.candidatesTokenCount),
+    thinking: n(m.thoughtsTokenCount), toolUse: n(m.toolUsePromptTokenCount), total: n(m.totalTokenCount)
   };
 }
 

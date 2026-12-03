@@ -165,7 +165,8 @@ const NOUN: Record<string, string> = {
   genuine_references: "Trusted reference", reference_feature_values: "Reference feature", reference_provenance_assets: "Proof of purchase",
   counterfeit_patterns: "Counterfeit pattern", counterfeit_pattern_features: "Pattern evidence note", emerging_anomaly_clusters: "Scan anomaly",
   user_roles: "Staff role", manufacturer_members: "Manufacturer membership", verification_rule_versions: "Verification rule version",
-  source_trust_levels: "Source trust level", system_config: "System setting", admin_reviews: "Review", review_decisions: "Review decision"
+  source_trust_levels: "Source trust level", system_config: "System setting", admin_reviews: "Review", review_decisions: "Review decision",
+  ai_pricing_versions: "AI rate card", finance_assumption_versions: "Financial assumptions version", ai_billed_amounts: "Confirmed AI bill"
 };
 export interface AuditRow {
   action: string; object_type: string; actor: string | null; actor_role: string;

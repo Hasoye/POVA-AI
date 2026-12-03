@@ -150,11 +150,20 @@ async function withGlare(bytes: Buffer) {
   const w = m.width ?? 1000, h = m.height ?? 1000;
   return sharp(bytes).composite([{ input: { create: { width: Math.round(w * 0.6), height: Math.round(h * 0.6), channels: 3 as const, background: "#ff20ff" } }, left: 0, top: 0 }]).jpeg({ quality: 85 }).toBuffer();
 }
+/** Phase 40A: sent usage events recorded before the current scenario (events are append-only, so we count deltas). */
+let usageBaseline = 0;
+async function sentUsageEvents(): Promise<number> {
+  const db = postgres(DB_URL, { onnotice: () => undefined, max: 1 });
+  const [{ n } = { n: -1 }] = await db<{ n: number }[]>`select count(*) filter (where sent)::int as n from public.ai_usage_events`;
+  await db.end();
+  return n;
+}
 async function resetCounters() {
   compareSeen.length = 0;
   const db = postgres(DB_URL, { onnotice: () => undefined, max: 1 });
   await db`delete from public.rate_limits where bucket like 'ai:%'`;
   await db.end();
+  usageBaseline = await sentUsageEvents();
   calls.models = calls.generate = calls.frame = calls.compare = calls.extract = 0;
   malformedServed = false;
 }
@@ -190,12 +199,18 @@ async function frontVariant(i: number) {
 }
 
 // ---------------------------------------------------------------- scenarios
-async function scenario(name: string, fn: () => Promise<void>, env: Record<string, string> = {}, m: Mode = { models: 200, generate: "ok" }) {
+async function scenario(name: string, fn: () => Promise<void>, env: Record<string, string> = {}, m: Mode = { models: 200, generate: "ok" }, opts: { usageRecorded?: boolean } = {}) {
   console.log(`\n# ${name}`);
   mode = m;
   await resetCounters();
   await startApp(env);
   try { await fn(); } catch (e) { problems.push(`${name}: ${e instanceof Error ? e.message : e}`); console.log(`  FAIL - ${e}`); }
+  // Phase 40A invariant, every scenario: each generation request that reached the provider is recorded exactly once as
+  // a sent usage event — no more (no duplicates, no refusals counted as sent), no fewer.
+  if (opts.usageRecorded !== false) {
+    const recorded = (await sentUsageEvents()) - usageBaseline;
+    check(recorded === calls.generate, `cost analytics: ${calls.generate} provider request(s) ↔ ${recorded} sent usage record(s)`);
+  }
 }
 
 async function main() {
@@ -273,8 +288,12 @@ async function main() {
     check(calls.generate === 2, `retry counted: 2 requests (got ${calls.generate})`);
     const db = postgres(DB_URL, { max: 1 });
     const [{ hits } = { hits: 0 }] = await db<{ hits: number }[]>`select hits from public.rate_limits where bucket = ${`ai:scan:${id}`}`;
+    const ev = await db<{ attempt_no: number; is_retry: boolean; outcome: string; cost_status: string; calls: number }[]>`
+      select attempt_no, is_retry, outcome, cost_status, count(*) over (partition by call_id)::int as calls from public.ai_usage_events where scan_id = ${id} order by attempt_no`;
     await db.end();
     check(hits === 2, `both attempts counted in the scan budget (got ${hits})`);
+    check(ev.map((e) => `${e.attempt_no}:${e.is_retry}:${e.outcome}:${e.cost_status}:${e.calls}`).join(",") === "1:false:malformed:unpriced:2,2:true:success:estimated:2",
+      `cost analytics: the malformed answer (no usage reported) and its retry are two attempts of one call (got ${ev.map((e) => `${e.attempt_no}:${e.is_retry}:${e.outcome}:${e.cost_status}`).join(",")})`);
   }, {}, { models: 200, generate: "malformed-once" });
 
   await scenario("7. Duplicates and idempotency: the same photo / the same request never costs twice", async () => {
@@ -480,6 +499,46 @@ async function main() {
     await db2.end();
     check(pageOk, "admin AI limit reached → 'AI check unavailable. You can review the details manually.', the AI check shown but disabled, no request sent");
   }, { AI_BUDGET_ADMIN_PER_DAY: "2" });
+
+  await scenario("15. Cost analytics (Phase 40A): usage and estimated cost recorded from the provider's own counts; an analytics failure never blocks verification", async () => {
+    const c = new Client();
+    const id = await c.scan();
+    const r = await c.upload(id, await frontVariant(41));
+    check(r.status === 200, `photo accepted (${r.status})`);
+    const db = postgres(DB_URL, { onnotice: () => undefined, max: 1 });
+    const rows = await db<{ category: string; sent: boolean; outcome: string; prompt_tokens: number | null; output_tokens: number | null; thinking_tokens: number | null;
+      cached_tokens: number | null; total_tokens: number | null; cost_status: string; cost_basis: string | null; estimated_usd: string | null; usd_ngn_rate: string | null; estimated_ngn: string | null;
+      model: string; provider: string; is_retry: boolean }[]>`select * from public.ai_usage_events where scan_id = ${id}`;
+    const e = rows[0];
+    check(rows.length === 1 && e?.category === "consumer_frame" && e.sent && e.outcome === "success" && e.provider === "gemini" && e.model === "gemini-3.5-flash-lite" && !e.is_retry,
+      "one consumer image-analysis record linked to the scan session");
+    check(e?.prompt_tokens === 1000 && e.output_tokens === 50 && e.total_tokens === 1050 && e.thinking_tokens === null && e.cached_tokens === null,
+      "reported token counts stored as reported; omitted thinking/cached counts stay unknown (null), not 0");
+    check(e?.cost_status === "estimated" && e.cost_basis === "reconciled_from_total" && Math.abs(Number(e.estimated_usd) - 0.000425) < 1e-12
+      && Number(e.usd_ngn_rate) === 1380 && Math.abs(Number(e.estimated_ngn) - 0.5865) < 1e-9,
+      `estimated cost = 1,000 × $0.30/M + 50 × $2.50/M = $0.000425 = ₦0.5865 at ₦1,380 (got ${e?.estimated_usd} / ${e?.estimated_ngn})`);
+    // The analytics table becomes unwritable: verification must carry on exactly as before.
+    await db`revoke insert on public.ai_usage_events from service_role`;
+    try {
+      const t0 = Date.now();
+      const r2 = await c.upload(id, await frontVariant(42));
+      const slowest = Date.now() - t0;
+      check(r2.status === 200, `with analytics writes failing, the photo is still analysed and accepted (${r2.status})`);
+      check(calls.generate === 2, `still exactly one provider request per photo — recording never repeats an AI call (got ${calls.generate})`);
+      check(/\[ai:usage\] could not record 1 usage event\(s\) \(analytics table unavailable\); verification unaffected/.test(appLog), "the lost record is logged (counts only, no ids or personal data)");
+      check(slowest < 5000, `the failed write did not hold the photo up (${slowest} ms end to end)`);
+    } finally {
+      await db`grant insert on public.ai_usage_events to service_role`;
+    }
+    const [{ n } = { n: -1 }] = await db<{ n: number }[]>`select count(*)::int as n from public.ai_usage_events where scan_id = ${id}`;
+    check(n === 1, "nothing half-written while the table was unavailable");
+    // Durable detection across instances and restarts: the usage guard's committed per-scan counter shows the gap.
+    const [{ hits } = { hits: -1 }] = await db<{ hits: number }[]>`select hits from public.rate_limits where bucket = ${`ai:scan:${id}`}`;
+    check(hits === 2 && n === 1, `reconciliation finds the missing record: counter ${hits} vs ${n} usage record(s)`);
+    const [{ raw } = { raw: -1 }] = await db<{ raw: number }[]>`select count(*)::int as raw from information_schema.columns where table_name = 'ai_usage_events' and column_name ~ 'prompt_text|response|image|email|phone|key'`;
+    check(raw === 0, "no prompt, response, image, key or contact columns exist on usage records");
+    await db.end();
+  }, {}, { models: 200, generate: "ok" }, { usageRecorded: false });
 
   await stopApp();
   // Secrets: the key never appears in server output (incl. the mock's error message, which echoed it) or responses.

@@ -27,10 +27,15 @@ export interface CompareContext {
   devScenario?: string | null;
 }
 
-export interface TokenUsage { input: number; output: number; thinking: number; total: number }
+/**
+ * Token counts for ONE attempt exactly as the provider reported them (Phase 40A cost analytics). null = the provider did
+ * not report that field: unknown, never assumed to be 0. Gemini meanings: prompt includes cached tokens; output excludes
+ * thinking; total = prompt + output + thinking + toolUse.
+ */
+export interface ProviderUsage { prompt: number | null; cached: number | null; output: number | null; thinking: number | null; toolUse: number | null; total: number | null }
 
 /** One outbound provider attempt, as reported by an adapter (sent=false: refused before anything was sent). */
-export interface AttemptInfo { ok: boolean; failure?: AiFailure; ms: number; retry: boolean; sent: boolean; tokens?: TokenUsage }
+export interface AttemptInfo { ok: boolean; failure?: AiFailure; ms: number; retry: boolean; sent: boolean; usage?: ProviderUsage }
 
 /**
  * The usage guard's hooks around EVERY outbound attempt, retries included (see ai-guard.ts).
