@@ -1,9 +1,13 @@
+import { gameUnavailable, isGameEnabled } from "@/lib/server/game-flag";
 import { isDemoMode, demoJson, demoSameOrigin } from "@/lib/server/demo";
 import { auth } from "@/lib/server/auth";
 import { serverEnv } from "@/lib/server/env";
-import { submitAnswer, type Choice } from "@/lib/server/game";
+import type { Choice } from "@/lib/server/game";
 import { assertSameOrigin, fail, json, limit } from "@/lib/server/http";
 import { readGameBody } from "@/lib/server/game-http";
+
+// The availability switch is read on every request.
+export const dynamic = "force-dynamic";
 
 /**
  * POST /api/game/answer — { round, choice: 0 | 1 }. The server checks the choice against the round it issued and
@@ -12,6 +16,8 @@ import { readGameBody } from "@/lib/server/game-http";
  * keeps an unverified local score. Never trusts a client-sent correct flag, points, bonus, streak or rank.
  */
 export async function POST(req: Request) {
+  if (!isGameEnabled()) return gameUnavailable(); // first: no body, session, database, rate limit or round while off
+  const { submitAnswer } = await import("@/lib/server/game"); // game code and question bank load only when on
   const body = await readGameBody(req);
   const choice = body?.choice;
   if (!body || (choice !== 0 && choice !== 1) || typeof body.round !== "string") {

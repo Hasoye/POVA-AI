@@ -5,7 +5,7 @@ import { desktopScan, uniq } from "./helpers";
 
 /**
  * Phase 38 — "My scans" in the header: always visible to a signed-in user (including on /history itself), and shown
- * in the brand purple active state there — the same treatment as "Play game" on /game — after client navigation,
+ * in the brand purple active state there (the active-link style) — after client navigation,
  * a direct visit and a refresh, on desktop and in the mobile menu. Signed-out behaviour is unchanged.
  */
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
@@ -52,32 +52,26 @@ test("nav: My scans stays visible and turns purple on /history (client nav, dire
   await expectMyScansActive(direct);
   await direct.close();
 
-  // Play game keeps its own active state, using the same colour.
-  await page.locator("header").getByTestId("nav-game").click();
-  await page.waitForURL(/\/game$/);
-  await expect(page.locator("header").getByTestId("nav-game")).toHaveAttribute("aria-current", "page");
-  expect(await colour(page, "nav-game")).toBe(await purple(page));
-  await expect(page.locator("header").getByTestId("nav-history")).toBeVisible();
-  await expect(page.locator("header").getByTestId("nav-history")).not.toHaveAttribute("aria-current", "page");
-  // Back to My scans from the game page (client navigation).
+  // Phase 39: Play game is a coming-soon label (not a link); clicking it leaves My scans where it is.
+  await page.locator("header").getByTestId("nav-game").click({ force: true }); // a disabled item: Playwright needs force
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/history$/);
+  await expectMyScansActive(page);
+  // Back to My scans from another page (client navigation).
+  await page.goto("/");
   await page.locator("header").getByTestId("nav-history").click();
   await page.waitForURL(/\/history$/);
   await expectMyScansActive(page);
 
-  // Mobile menu: My scans present and marked active on /history, like Play game on /game.
+  // Mobile menu: My scans present and marked active on /history (black text + purple dot, the Phase 38 treatment).
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.getByRole("button", { name: "Open menu" }).click();
   const menu = page.getByTestId("mobile-menu");
-  await expect(menu.getByTestId("menu-link")).toHaveText(["Play game", "Contact", "My scans"]);
+  await expect(menu.getByTestId("menu-link")).toHaveText([/^Play game/, /^Find vendor/, "Contact", "My scans"]);
   const active = menu.locator('[aria-current="page"]');
   await expect(active).toHaveText("My scans");
-  const mine = await active.evaluate((e) => ({ color: getComputedStyle(e).color, dot: getComputedStyle(e, "::after").backgroundColor + getComputedStyle(e, "::before").backgroundColor }));
+  const mine = await active.evaluate((e) => ({ color: getComputedStyle(e).color, dot: getComputedStyle(e, "::before").backgroundColor }));
+  expect(mine).toEqual({ color: "rgb(0, 0, 0)", dot: await purple(page) });
   await page.screenshot({ path: "test-results/screens/nav-my-scans-active-mobile.png" });
-  await page.goto("/game");
-  await page.getByRole("button", { name: "Open menu" }).click();
-  const gameActive = page.getByTestId("mobile-menu").locator('[aria-current="page"]');
-  await expect(gameActive).toHaveText("Play game");
-  const game = await gameActive.evaluate((e) => ({ color: getComputedStyle(e).color, dot: getComputedStyle(e, "::after").backgroundColor + getComputedStyle(e, "::before").backgroundColor }));
-  expect(mine).toEqual(game); // identical active treatment
 });

@@ -2,6 +2,10 @@ import { expect, test } from "./pw";
 import type { Page } from "@playwright/test";
 import { answer, choice, originalSide, other } from "./game-helpers";
 
+// Phase 39: the game is switched off unless the server has GAME_ENABLED=true. These suites check the complete
+// Phase 38 game with it switched on: `GAME_ENABLED=true bash scripts/e2e.sh game-` (game migration applied).
+test.skip(process.env.GAME_ENABLED !== "true", "game switched off (GAME_ENABLED is not true)");
+
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "no sideways scroll").toBeLessThanOrEqual(1);
 
@@ -115,14 +119,12 @@ test("game mobile: nav stays opaque and the menu still renders", async ({ page }
   await page.screenshot({ path: "test-results/screens/game-mobile-menu-scrolled.png" });
 });
 
-test("game mobile: Play game in the menu opens /game", async ({ page }) => {
+test("game mobile (switched on): /game opens the game; the menu keeps Play game as a coming-soon label", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await page.getByRole("button", { name: "Open menu" }).click();
-  const link = page.getByTestId("mobile-menu").getByRole("link", { name: "Play game" });
-  await expect(link).toHaveAttribute("href", "/game");
-  await link.click();
-  await page.waitForURL(/\/game$/);
+  await expect(page.getByTestId("mobile-menu").getByRole("link", { name: "Play game (coming soon)" })).toHaveAttribute("aria-disabled", "true");
+  await page.goto("/game");
   await expect(page.getByRole("heading", { level: 1, name: "Spot the original" })).toBeVisible();
   await expect(page.getByTestId("footer-game")).toHaveAttribute("href", "/game");
   await noOverflow(page);

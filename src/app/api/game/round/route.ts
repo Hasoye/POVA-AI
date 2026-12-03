@@ -1,9 +1,12 @@
+import { gameUnavailable, isGameEnabled } from "@/lib/server/game-flag";
 import { isDemoMode, demoJson, demoSameOrigin } from "@/lib/server/demo";
 import { auth } from "@/lib/server/auth";
 import { serverEnv } from "@/lib/server/env";
-import { startRound } from "@/lib/server/game";
 import { assertSameOrigin, fail, json, limit } from "@/lib/server/http";
 import { readGameBody } from "@/lib/server/game-http";
+
+// The availability switch is read on every request.
+export const dynamic = "force-dynamic";
 
 /**
  * POST /api/game/round — the next "Spot the original" round: two product images in a random order, never the answer.
@@ -12,6 +15,8 @@ import { readGameBody } from "@/lib/server/game-http";
  * encrypted round token. No AI, no scan, catalogue or Intelligence data is involved.
  */
 export async function POST(req: Request) {
+  if (!isGameEnabled()) return gameUnavailable(); // first: no body, session, database, rate limit or round while off
+  const { startRound } = await import("@/lib/server/game"); // game code and question bank load only when on
   const body = await readGameBody(req);
   if (body === null) return isDemoMode() ? demoJson({ error: "bad_request" }, 400) : fail(400, "bad_request");
   if (isDemoMode()) {

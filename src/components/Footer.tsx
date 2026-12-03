@@ -13,7 +13,8 @@ export function Footer() {
         <div className={styles.col}>
           <p className={styles.title}>Quick links</p>
           {QUICK.map((l) => l === "Play game"
-            ? <Link key={l} href="/game" className={styles.item} data-testid="footer-game">{l}</Link>
+            // prefetch off (Phase 39): no background request for the game page while the game is switched off.
+            ? <Link key={l} href="/game" prefetch={false} className={styles.item} data-testid="footer-game">{l}</Link>
             : <span key={l} className={styles.item}>{l}</span>)}
         </div>
         <div className={styles.col}>

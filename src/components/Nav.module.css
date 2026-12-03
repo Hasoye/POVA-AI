@@ -10,6 +10,15 @@
 }
 .logo { width: 42px; height: 42px; border-radius: 70px; background: var(--purple); flex-shrink: 0; }
 .links a[aria-current="page"] { color: var(--purple); }
+/* Phase 39 — coming-soon items: same type and colour as the other links, not clickable, "Soon" pill at the
+   top-right corner of the label (absolutely placed, so it never moves the label or grows the header). */
+.soonItem { position: relative; cursor: default; }
+.soon {
+  position: absolute; right: -4px; bottom: calc(100% + 3px);
+  padding: 2px 9px; border-radius: var(--radius-pill); background: var(--purple-50); color: var(--purple);
+  font-weight: 400; font-size: 12px; line-height: 16px; letter-spacing: -0.24px; white-space: nowrap; pointer-events: none;
+}
+.compactCta { display: none; }
 .links { display: flex; gap: 32px; align-items: center; font-weight: 500; font-size: 16px; letter-spacing: -0.48px; color: var(--muted); }
 .cta {
   display: inline-flex; align-items: center; gap: 8px; padding: 16px 32px; border-radius: var(--radius-pill);
@@ -37,10 +46,29 @@
     font-family: var(--sans); font-weight: 500; font-size: 16px; line-height: 1.25; letter-spacing: -0.48px; color: var(--muted);
   }
   .menuLink[aria-current="page"] { color: #000; }
+  .menuLink[data-soon] { cursor: default; }
+  /* In the menu the pill sits at the label's top-right corner, beside the text (rows are only 48px tall). */
+  .menuLabel { position: relative; }
+  .menuLabel .soon { right: auto; left: calc(100% + 4px); bottom: 50%; }
+  /* Phase 39 — compact "Verify now" (homepage, after the hero button has scrolled away): the hero's primary button
+     (purple, white text, pill, 500 weight) scaled to the header. Its space is always reserved, so showing it never
+     shifts anything. The menu button is 44px wide with its 24px icon centred (10px inset), so a 2px margin leaves
+     exactly 12px between this button and the hamburger icon. */
+  .compactCta {
+    display: inline-flex; align-items: center; justify-content: center; position: relative;
+    margin-left: auto; margin-right: 2px; height: 36px; padding: 0 16px; border-radius: var(--radius-pill);
+    background: var(--purple); color: #fff; font-weight: 500; font-size: 14px; letter-spacing: -0.54px; white-space: nowrap;
+    opacity: 0; visibility: hidden; transition: opacity 160ms ease, visibility 160ms;
+  }
+  .compactCta::before { content: ""; position: absolute; inset: -4px 0; } /* 44px-tall touch target */
+  .compactCta[data-visible="true"] { opacity: 1; visibility: visible; }
   .menuLink[aria-current="page"]::before {
     content: ""; width: 6px; height: 6px; border-radius: 6px; background: var(--purple); margin-right: 10px; flex-shrink: 0;
   }
   /* The desktop CTA (.cta) at full width: same purple-50 background, purple text and arrow, weight and radius */
   .menuCta { display: flex; justify-content: center; width: 100%; margin-top: 16px; padding: 14px 24px; }
   .menuCta img { width: 28px; height: 28px; }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .compactCta { transition: none; }
 }

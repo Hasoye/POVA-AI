@@ -19,7 +19,7 @@ const STEPS = [
 export default function Landing() {
   return (
     <>
-      <Nav />
+      <Nav heroCta />
       <main>
         <section className={styles.hero}>
           <div className={styles.heroInner}>
@@ -32,7 +32,7 @@ export default function Landing() {
               <br />
               Now check if it&rsquo;s <em>original.</em>
             </h1>
-            <Link href="/scan" className={styles.primary} data-testid="start-scan">
+            <Link href="/scan" className={styles.primary} data-testid="start-scan" data-hero-cta>
               Verify product
               <img src="/figma/arrow-right-white.svg" width={24} height={24} alt="" data-testid="start-scan-arrow" />
             </Link>

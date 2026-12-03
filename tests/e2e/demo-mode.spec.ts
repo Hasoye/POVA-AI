@@ -1,6 +1,5 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { answer } from "./game-helpers";
 
 // Runs ONLY against scripts/e2e-demo.sh: a production build started with DEMO_MODE=true and no backend variables.
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
@@ -117,19 +116,20 @@ test("demo mobile: camera capture walks the guided steps to the demo result", as
   await page.screenshot({ path: "test-results/screens/demo-mobile-result.png", fullPage: true });
 });
 
-test("demo: the game still works with no backend", async ({ page }) => {
+test("demo: the game is switched off (no GAME_ENABLED) — /game goes home, game endpoints are unavailable", async ({ page }) => {
+  const game: string[] = [];
+  page.on("request", (q) => { if (new URL(q.url()).pathname.startsWith("/api/game")) game.push(q.url()); });
   await page.goto("/game");
-  await expect(page.getByRole("heading", { level: 1, name: "Spot the original" })).toBeVisible();
-  await answer(page, true); // rounds and answer checks work with only DEMO_MODE (guest play, no database)
-  await expect(page.getByTestId("game-result-title")).toHaveText(/Yes!/);
-  await expect(page.getByTestId("game-points")).toHaveText("10");
-  await page.getByTestId("game-next").click();
-  await answer(page, false);
-  await expect(page.getByTestId("game-page")).toHaveAttribute("data-mode", "guest");
-  await page.getByTestId("game-next").click();
-  await expect(page.getByTestId("game-page")).toHaveAttribute("data-phase", "choose");
-  await page.getByTestId("game-leaderboard").first().click();
-  await expect(page.getByTestId("leaderboard-empty")).toBeVisible(); // genuinely empty: no fabricated players
-  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId("game-page")).toHaveCount(0);
+  await expect(page.locator("audio")).toHaveCount(0);
+  await expect(page.getByTestId("nav-game")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByTestId("nav-vendor")).toHaveAttribute("aria-disabled", "true");
+  expect(game).toEqual([]);
+  const origin = new URL(page.url()).origin;
+  for (const [method, url] of [["POST", "/api/game/round"], ["POST", "/api/game/answer"], ["GET", "/api/game/state"]] as const) {
+    const res = await page.request.fetch(url, { method, headers: { origin, "content-type": "application/json" }, data: method === "POST" ? { choice: 0, round: "x" } : undefined });
+    expect([url, res.status(), await res.json()]).toEqual([url, 404, { error: "game_unavailable" }]);
+  }
   await expect(page.locator("header").getByText("Sign out")).toHaveCount(0);
 });

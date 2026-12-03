@@ -4,6 +4,10 @@ import type { Page, Request } from "@playwright/test";
 import { desktopScan, uniq } from "./helpers";
 import { REFERENCE_SRCS, SERVED_COUNT, answer, apiPost, choice, originalSide, other } from "./game-helpers";
 
+// Phase 39: the game is switched off unless the server has GAME_ENABLED=true. These suites check the complete
+// Phase 38 game with it switched on: `GAME_ENABLED=true bash scripts/e2e.sh game-` (game migration applied).
+test.skip(process.env.GAME_ENABLED !== "true", "game switched off (GAME_ENABLED is not true)");
+
 /**
  * Phase 38 — functional "Spot the original": random fictional questions from the server, server-checked answers,
  * real points/streaks (guest: this device; registered: saved by the server), a real leaderboard, and music.
@@ -468,13 +472,13 @@ test("game music: mute persists across reloads and is never forced back on; the 
 
 /* ------------------------------------------------------------------------------------------------ layout/nav */
 
-test("game: Play game links to /game; the nav stays opaque over scrolled content", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("nav-game")).toHaveAttribute("href", "/game");
+test("game (switched on): reachable at /game; the nav item stays a coming-soon label; the nav stays opaque over scrolled content", async ({ page }) => {
+  await page.goto("/game");
+  await expect(page).toHaveURL(/\/game$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Spot the original" })).toBeVisible();
+  await expect(page.getByTestId("nav-game")).toHaveAttribute("aria-disabled", "true"); // launch-time nav change is separate
+  await expect(page.getByTestId("nav-game").locator("[href]")).toHaveCount(0);
   await expect(page.getByTestId("footer-game")).toHaveAttribute("href", "/game");
-  await page.getByTestId("nav-game").click();
-  await page.waitForURL(/\/game$/);
-  await expect(page.getByTestId("nav-game")).toHaveAttribute("aria-current", "page");
   await page.mouse.wheel(0, 500);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   const nav = await page.evaluate(() => {

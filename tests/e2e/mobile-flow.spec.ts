@@ -233,7 +233,7 @@ test("mobile: one tap starts hands-free scanning → auto-captured front → man
   const menu = page.getByTestId("mobile-menu");
   await expect(menu).toBeVisible();
   const links = menu.getByTestId("menu-link");
-  await expect(links).toHaveText(["Play game", "Contact", "My scans"]);
+  await expect(links).toHaveText([/^Play game/, /^Find vendor/, "Contact", "My scans"]); // Phase 39: two coming-soon items
   const linkStyles = await links.evaluateAll((els) => els.map((e) => {
     const cs = getComputedStyle(e);
     return { size: cs.fontSize, weight: cs.fontWeight, color: cs.color, family: cs.fontFamily, h: e.getBoundingClientRect().height, x: e.getBoundingClientRect().x };
