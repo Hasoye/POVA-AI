@@ -1,5 +1,6 @@
 import { expect, test } from "./pw";
 import type { Page } from "@playwright/test";
+import { answer, choice, originalSide, other } from "./game-helpers";
 
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "no sideways scroll").toBeLessThanOrEqual(1);
@@ -8,6 +9,7 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]] a
   test(`game mobile ${width}×${height}: stacked products, floating Am I right, result first, no horizontal overflow`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/game");
+    const orig = await originalSide(page);
     const choices = page.getByTestId("game-choice");
     await expect(choices).toHaveCount(2);
     const [a, b] = [await choices.nth(0).boundingBox(), await choices.nth(1).boundingBox()];
@@ -16,14 +18,14 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]] a
     await noOverflow(page);
     const confirm = page.getByTestId("game-confirm");
     await expect(confirm).toHaveCount(0); // only after a selection
-    await choices.nth(1).click();
+    await choice(page, other(orig)).click();
     expect((await confirm.boundingBox())?.width ?? 0).toBeGreaterThan(width - 48);
     // Floating: fixed to the bottom of the screen wherever the player is in the list.
     expect(await confirm.evaluate((b) => getComputedStyle(b).position)).toBe("fixed");
     for (const y of [0, 99999]) {
       await page.evaluate((top) => window.scrollTo(0, top), y);
       const r = await confirm.evaluate((b) => b.getBoundingClientRect().toJSON() as DOMRect);
-      expect(r.bottom).toBeLessThanOrEqual(height - 8);
+      expect(r.bottom).toBeLessThanOrEqual(height - 7); // 8px gap; 1px tolerance for sub-pixel scroll rounding at DPR 3
       expect(r.top).toBeGreaterThan(height - 100);
     }
     // At the bottom of the page the CTA doesn't cover the second product.
@@ -32,15 +34,14 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]] a
     expect(second).toBeLessThanOrEqual(ctaTop);
     await page.evaluate(() => window.scrollTo(0, 0));
     if (width === 390) await page.screenshot({ path: "test-results/screens/game-mobile-selected.png" });
-    await confirm.click(); // round 1: original is left → incorrect
+    await confirm.click(); // the simulated counterfeit → incorrect
     await expect(page.getByTestId("game-differences")).toBeVisible();
     await expect(confirm).toHaveCount(0); // gone once answered
     await noOverflow(page);
     if (width === 390) await page.screenshot({ path: "test-results/screens/game-mobile-incorrect.png", fullPage: true });
-    await page.getByTestId("game-try-again").click();
-    await choices.nth(0).click();
-    await confirm.click();
-    await expect(page.getByTestId("game-page")).toHaveAttribute("data-phase", "correct");
+    await page.getByTestId("game-next").click();
+    await answer(page, true);
+    if (width === 390) await page.screenshot({ path: "test-results/screens/game-mobile-correct.png", fullPage: true });
     await expect(page.getByTestId("streak-dialog")).toHaveCount(0); // result first, never the streak mid-game
     await noOverflow(page);
   });
@@ -48,7 +49,10 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]] a
 
 test("game mobile: leaderboard sheet slides up, scrolls inside, locks the page, closes", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
+  const rows = Array.from({ length: 12 }, (_, i) => ({ rank: i + 1, name: `player_${i + 1}`, points: 400 - i * 10 }));
+  await page.route("**/api/game/state", (route) => route.fulfill({ json: { mode: "guest", username: null, stats: null, rank: null, players: 12, leaderboard: rows } }));
   await page.goto("/game");
+  await originalSide(page);
   await page.getByTestId("game-stats").getByTestId("game-leaderboard").click();
   const lb = page.getByTestId("leaderboard-dialog");
   await expect(lb).toBeVisible();
@@ -78,10 +82,8 @@ test("game mobile: leaderboard sheet slides up, scrolls inside, locks the page, 
 test("game mobile: streak sheet appears only after the game is complete", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/game");
-  for (const side of ["left", "right", "right", "left", "right"]) {
-    await page.locator(`[data-testid="game-choice"][data-side="${side}"]`).click();
-    await page.getByTestId("game-confirm").click();
-    await expect(page.getByTestId("game-page")).toHaveAttribute("data-phase", "correct");
+  for (let i = 0; i < 5; i++) {
+    await answer(page, true);
     await expect(page.getByTestId("streak-dialog")).toHaveCount(0);
     await page.getByTestId("game-next").click();
   }
@@ -92,6 +94,7 @@ test("game mobile: streak sheet appears only after the game is complete", async 
   const s = await streak.boundingBox();
   expect(Math.round((s?.y ?? 0) + (s?.height ?? 0))).toBe(844);
   await expect(streak.locator("li")).toHaveCount(7);
+  await expect(streak).toContainText("1-day streak!");
   await page.screenshot({ path: "test-results/screens/game-mobile-streak.png" });
   await page.keyboard.press("Escape");
   await expect(streak).toHaveCount(0);

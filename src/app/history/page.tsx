@@ -40,7 +40,8 @@ export default async function HistoryPage() {
   const [items, profile] = await Promise.all([listHistory(userId), getProfile(userId)]);
   return (
     <>
-      <Nav />
+      {/* Signed in (checked above, on the server): the header shows My scans without asking again. */}
+      <Nav signedIn />
       <main className={styles.page} data-testid="history-page">
         <div className={styles.wrap}>
           <header className={styles.header}>

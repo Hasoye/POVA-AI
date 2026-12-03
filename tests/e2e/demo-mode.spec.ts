@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { answer } from "./game-helpers";
 
 // Runs ONLY against scripts/e2e-demo.sh: a production build started with DEMO_MODE=true and no backend variables.
 const PHOTO = path.join(import.meta.dirname, "fixtures", "product.jpg");
@@ -119,8 +120,16 @@ test("demo mobile: camera capture walks the guided steps to the demo result", as
 test("demo: the game still works with no backend", async ({ page }) => {
   await page.goto("/game");
   await expect(page.getByRole("heading", { level: 1, name: "Spot the original" })).toBeVisible();
-  await page.locator('[data-testid="game-choice"][data-side="left"]').click();
-  await page.getByTestId("game-confirm").click();
+  await answer(page, true); // rounds and answer checks work with only DEMO_MODE (guest play, no database)
   await expect(page.getByTestId("game-result-title")).toHaveText(/Yes!/);
+  await expect(page.getByTestId("game-points")).toHaveText("10");
+  await page.getByTestId("game-next").click();
+  await answer(page, false);
+  await expect(page.getByTestId("game-page")).toHaveAttribute("data-mode", "guest");
+  await page.getByTestId("game-next").click();
+  await expect(page.getByTestId("game-page")).toHaveAttribute("data-phase", "choose");
+  await page.getByTestId("game-leaderboard").first().click();
+  await expect(page.getByTestId("leaderboard-empty")).toBeVisible(); // genuinely empty: no fabricated players
+  await page.keyboard.press("Escape");
   await expect(page.locator("header").getByText("Sign out")).toHaveCount(0);
 });

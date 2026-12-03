@@ -23,6 +23,10 @@
 .head { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .title { font-family: var(--serif); font-weight: 500; font-size: 40px; line-height: 1.2; letter-spacing: -0.8px; color: #000; outline: none; }
 .sub { color: var(--muted); font-size: 15px; line-height: 1.55; letter-spacing: -0.3px; max-width: 520px; text-wrap: balance; }
+/* Phase 38: educational-simulation disclaimer, transient notices and bonus/score lines (small, muted, no new layout) */
+.simNote { color: var(--muted-2); font-size: 12px; letter-spacing: -0.2px; }
+.notice { color: var(--muted); font-size: 13px; text-align: center; }
+.bonus { color: var(--muted); font-size: 14px; letter-spacing: -0.28px; }
 
 /* Product cards */
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; }

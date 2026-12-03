@@ -1,0 +1,752 @@
+[
+ {
+  "id": "sim-malt-1",
+  "productName": "Demo Malt Cocoa Malt Drink 400 g (fictional)",
+  "category": "Beverages",
+  "topic": "brand_spelling",
+  "reference": {
+   "src": "/game/q/2eff43fc7931.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/4aa0058eac66.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, front (simulated counterfeit)"
+  },
+  "explanation": "The brand name is misspelt: “Demo Mallt” instead of “Demo Malt”.",
+  "differences": [
+   "Brand misspelt as “Demo Mallt”",
+   "Genuine makers proofread every pack",
+   "Spelling errors are a common counterfeit warning sign"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-malt-2",
+  "productName": "Demo Malt Cocoa Malt Drink 400 g (fictional)",
+  "category": "Beverages",
+  "topic": "exp_before_mfg",
+  "reference": {
+   "src": "/game/q/4c2644c0a309.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/99d70d6e6a13.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, back label (simulated counterfeit)"
+  },
+  "explanation": "The expiry date (10/05/2026) is earlier than the manufacturing date (10/11/2026) — that is impossible.",
+  "differences": [
+   "Expiry date comes before the manufacturing date",
+   "Dates on a genuine pack are always consistent",
+   "Always read MFG and EXP together"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-malt-3",
+  "productName": "Demo Malt Cocoa Malt Drink 400 g (fictional)",
+  "category": "Beverages",
+  "topic": "bad_grammar",
+  "reference": {
+   "src": "/game/q/88b1d0681422.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/615237c1946b.jpg",
+   "label": "Demo Malt Cocoa Malt Drink, side panel (simulated counterfeit)"
+  },
+  "explanation": "The directions are full of grammar and spelling mistakes instead of clear instructions.",
+  "differences": [
+   "Broken grammar in the directions",
+   "Misspellings: “everytime”, “familys”, “childs”",
+   "Genuine packs are carefully proofread"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-water-1",
+  "productName": "Demo Pure Table Water 75 cl (fictional)",
+  "category": "Beverages",
+  "topic": "loud_claim",
+  "reference": {
+   "src": "/game/q/0d502b64f691.jpg",
+   "label": "Demo Pure Table Water, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/e4bd84f46fd1.jpg",
+   "label": "Demo Pure Table Water, front (simulated counterfeit)"
+  },
+  "explanation": "A shouty “100% ORIGINAL — NOT FAKE!!” sticker is not something genuine brands print.",
+  "differences": [
+   "Over-the-top “NOT FAKE” claim on the front",
+   "Genuine packaging doesn’t need to insist it’s real",
+   "Unusual claims are a warning sign"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-water-2",
+  "productName": "Demo Pure Table Water 75 cl (fictional)",
+  "category": "Beverages",
+  "topic": "no_dates",
+  "reference": {
+   "src": "/game/q/2978d42fa650.jpg",
+   "label": "Demo Pure Table Water, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/ecdb2e2fecfc.jpg",
+   "label": "Demo Pure Table Water, back label (simulated counterfeit)"
+  },
+  "explanation": "The batch number and the manufacturing and expiry dates are missing.",
+  "differences": [
+   "No batch number",
+   "No manufacturing or expiry date",
+   "Genuine packs are traceable by batch and date"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-water-3",
+  "productName": "Demo Pure Table Water 75 cl (fictional)",
+  "category": "Beverages",
+  "topic": "no_care",
+  "reference": {
+   "src": "/game/q/2153768bf3de.jpg",
+   "label": "Demo Pure Table Water, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/260f2016b0c3.jpg",
+   "label": "Demo Pure Table Water, side panel (simulated counterfeit)"
+  },
+  "explanation": "There is no customer-care contact and the storage advice is just “Store anyhow.”",
+  "differences": [
+   "No customer-care contact",
+   "Vague storage advice (“Store anyhow.”)",
+   "Genuine makers give clear contact and storage details"
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-oil-1",
+  "productName": "Demo Golden Vegetable Oil 1 litre (fictional)",
+  "category": "Cooking",
+  "topic": "pixelated_logo",
+  "reference": {
+   "src": "/game/q/d8464a6fa7df.jpg",
+   "label": "Demo Golden Vegetable Oil, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/44978722accd.jpg",
+   "label": "Demo Golden Vegetable Oil, front (simulated counterfeit)"
+  },
+  "explanation": "The logo is blocky and pixelated — a sign it was copied from a low-quality image.",
+  "differences": [
+   "Pixelated, blocky logo",
+   "Genuine printing is sharp at the edges",
+   "Copied artwork often loses detail"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-oil-2",
+  "productName": "Demo Golden Vegetable Oil 1 litre (fictional)",
+  "category": "Cooking",
+  "topic": "no_maker",
+  "reference": {
+   "src": "/game/q/1e167d924b11.jpg",
+   "label": "Demo Golden Vegetable Oil, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/b74d4003789a.jpg",
+   "label": "Demo Golden Vegetable Oil, back label (simulated counterfeit)"
+  },
+  "explanation": "There is no manufacturer name or address, so nobody is accountable for the product.",
+  "differences": [
+   "“Manufactured by” details are missing",
+   "No address to trace the product to",
+   "Genuine packs name their manufacturer"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-oil-3",
+  "productName": "Demo Golden Vegetable Oil 1 litre (fictional)",
+  "category": "Cooking",
+  "topic": "bad_grammar",
+  "reference": {
+   "src": "/game/q/63ea627fbfbd.jpg",
+   "label": "Demo Golden Vegetable Oil, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/8186da1dce76.jpg",
+   "label": "Demo Golden Vegetable Oil, side panel (simulated counterfeit)"
+  },
+  "explanation": "The directions are full of grammar and spelling mistakes instead of clear instructions.",
+  "differences": [
+   "Broken grammar in the directions",
+   "Misspellings: “everytime”, “familys”, “childs”",
+   "Genuine packs are carefully proofread"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-paste-1",
+  "productName": "Demo Smile Fluoride Toothpaste 140 g (fictional)",
+  "category": "Personal care",
+  "topic": "misaligned",
+  "reference": {
+   "src": "/game/q/161a42592df7.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/7604ca75af5d.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, front (simulated counterfeit)"
+  },
+  "explanation": "The label artwork is printed crooked and the logo text is off-centre.",
+  "differences": [
+   "Label printed at an angle",
+   "Logo text is off-centre in its badge",
+   "Careless printing is a warning sign"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-paste-2",
+  "productName": "Demo Smile Fluoride Toothpaste 140 g (fictional)",
+  "category": "Personal care",
+  "topic": "short_barcode",
+  "reference": {
+   "src": "/game/q/17e1a0a35208.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/3d3ed78b4f17.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, back label (simulated counterfeit)"
+  },
+  "explanation": "The printed barcode number has only 11 digits (61500001000); retail barcodes like this one have 13.",
+  "differences": [
+   "Barcode number is too short (11 digits, not 13)",
+   "The digits don’t match the bars above them",
+   "A barcode identifies the claimed product. A barcode alone does not prove authenticity."
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-paste-3",
+  "productName": "Demo Smile Fluoride Toothpaste 140 g (fictional)",
+  "category": "Personal care",
+  "topic": "no_care",
+  "reference": {
+   "src": "/game/q/f4b8e1fa5368.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/39016df2078e.jpg",
+   "label": "Demo Smile Fluoride Toothpaste, side panel (simulated counterfeit)"
+  },
+  "explanation": "There is no customer-care contact and the storage advice is just “Store anyhow.”",
+  "differences": [
+   "No customer-care contact",
+   "Vague storage advice (“Store anyhow.”)",
+   "Genuine makers give clear contact and storage details"
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-lotion-1",
+  "productName": "Demo Glow Body Lotion 400 ml (fictional)",
+  "category": "Personal care",
+  "topic": "brand_spelling",
+  "reference": {
+   "src": "/game/q/28871dc20e3c.jpg",
+   "label": "Demo Glow Body Lotion, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/90fe49e4a3e0.jpg",
+   "label": "Demo Glow Body Lotion, front (simulated counterfeit)"
+  },
+  "explanation": "The brand name is misspelt: “Demo Gloww” instead of “Demo Glow”.",
+  "differences": [
+   "Brand misspelt as “Demo Gloww”",
+   "Genuine makers proofread every pack",
+   "Spelling errors are a common counterfeit warning sign"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-lotion-2",
+  "productName": "Demo Glow Body Lotion 400 ml (fictional)",
+  "category": "Personal care",
+  "topic": "no_maker",
+  "reference": {
+   "src": "/game/q/696c3819ff86.jpg",
+   "label": "Demo Glow Body Lotion, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/fd090a0513f5.jpg",
+   "label": "Demo Glow Body Lotion, back label (simulated counterfeit)"
+  },
+  "explanation": "There is no manufacturer name or address, so nobody is accountable for the product.",
+  "differences": [
+   "“Manufactured by” details are missing",
+   "No address to trace the product to",
+   "Genuine packs name their manufacturer"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-lotion-3",
+  "productName": "Demo Glow Body Lotion 400 ml (fictional)",
+  "category": "Personal care",
+  "topic": "bad_grammar",
+  "reference": {
+   "src": "/game/q/283add64b3b0.jpg",
+   "label": "Demo Glow Body Lotion, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/441fcb75d98a.jpg",
+   "label": "Demo Glow Body Lotion, side panel (simulated counterfeit)"
+  },
+  "explanation": "The directions are full of grammar and spelling mistakes instead of clear instructions.",
+  "differences": [
+   "Broken grammar in the directions",
+   "Misspellings: “everytime”, “familys”, “childs”",
+   "Genuine packs are carefully proofread"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-noodles-1",
+  "productName": "Demo Quick Instant Noodles 70 g (fictional)",
+  "category": "Food",
+  "topic": "smudged_print",
+  "reference": {
+   "src": "/game/q/7dc48efbf2c6.jpg",
+   "label": "Demo Quick Instant Noodles, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/4235247f3de5.jpg",
+   "label": "Demo Quick Instant Noodles, front (simulated counterfeit)"
+  },
+  "explanation": "The whole label is soft and smudged — poor print quality is a common sign of copying.",
+  "differences": [
+   "Blurry, smeared printing across the label",
+   "Text edges aren’t crisp",
+   "Genuine factories print sharply"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-noodles-2",
+  "productName": "Demo Quick Instant Noodles 70 g (fictional)",
+  "category": "Food",
+  "topic": "exp_before_mfg",
+  "reference": {
+   "src": "/game/q/0d111ba04e88.jpg",
+   "label": "Demo Quick Instant Noodles, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/65eb455ac5ac.jpg",
+   "label": "Demo Quick Instant Noodles, back label (simulated counterfeit)"
+  },
+  "explanation": "The expiry date (10/05/2026) is earlier than the manufacturing date (10/11/2026) — that is impossible.",
+  "differences": [
+   "Expiry date comes before the manufacturing date",
+   "Dates on a genuine pack are always consistent",
+   "Always read MFG and EXP together"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-noodles-3",
+  "productName": "Demo Quick Instant Noodles 70 g (fictional)",
+  "category": "Food",
+  "topic": "no_care",
+  "reference": {
+   "src": "/game/q/9d54bbc758cd.jpg",
+   "label": "Demo Quick Instant Noodles, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/cac690f4aeb2.jpg",
+   "label": "Demo Quick Instant Noodles, side panel (simulated counterfeit)"
+  },
+  "explanation": "There is no customer-care contact and the storage advice is just “Store anyhow.”",
+  "differences": [
+   "No customer-care contact",
+   "Vague storage advice (“Store anyhow.”)",
+   "Genuine makers give clear contact and storage details"
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-rice-1",
+  "productName": "Demo Farms Parboiled Rice 5 kg (fictional)",
+  "category": "Food",
+  "topic": "loud_claim",
+  "reference": {
+   "src": "/game/q/7e2ef4e46260.jpg",
+   "label": "Demo Farms Parboiled Rice, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/7775c28aaa39.jpg",
+   "label": "Demo Farms Parboiled Rice, front (simulated counterfeit)"
+  },
+  "explanation": "A shouty “100% ORIGINAL — NOT FAKE!!” sticker is not something genuine brands print.",
+  "differences": [
+   "Over-the-top “NOT FAKE” claim on the front",
+   "Genuine packaging doesn’t need to insist it’s real",
+   "Unusual claims are a warning sign"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-rice-2",
+  "productName": "Demo Farms Parboiled Rice 5 kg (fictional)",
+  "category": "Food",
+  "topic": "short_barcode",
+  "reference": {
+   "src": "/game/q/96741b6725f9.jpg",
+   "label": "Demo Farms Parboiled Rice, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/e6b8a2453468.jpg",
+   "label": "Demo Farms Parboiled Rice, back label (simulated counterfeit)"
+  },
+  "explanation": "The printed barcode number has only 11 digits (61500001000); retail barcodes like this one have 13.",
+  "differences": [
+   "Barcode number is too short (11 digits, not 13)",
+   "The digits don’t match the bars above them",
+   "A barcode identifies the claimed product. A barcode alone does not prove authenticity."
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-rice-3",
+  "productName": "Demo Farms Parboiled Rice 5 kg (fictional)",
+  "category": "Food",
+  "topic": "bad_grammar",
+  "reference": {
+   "src": "/game/q/c101065925fe.jpg",
+   "label": "Demo Farms Parboiled Rice, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/2e6f45d8afd0.jpg",
+   "label": "Demo Farms Parboiled Rice, side panel (simulated counterfeit)"
+  },
+  "explanation": "The directions are full of grammar and spelling mistakes instead of clear instructions.",
+  "differences": [
+   "Broken grammar in the directions",
+   "Misspellings: “everytime”, “familys”, “childs”",
+   "Genuine packs are carefully proofread"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-cubes-1",
+  "productName": "Demo Spice Seasoning Cubes 40 × 10 g (fictional)",
+  "category": "Food",
+  "topic": "pixelated_logo",
+  "reference": {
+   "src": "/game/q/37dd90eed367.jpg",
+   "label": "Demo Spice Seasoning Cubes, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/3c7337d425bc.jpg",
+   "label": "Demo Spice Seasoning Cubes, front (simulated counterfeit)"
+  },
+  "explanation": "The logo is blocky and pixelated — a sign it was copied from a low-quality image.",
+  "differences": [
+   "Pixelated, blocky logo",
+   "Genuine printing is sharp at the edges",
+   "Copied artwork often loses detail"
+  ],
+  "difficulty": "easy",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-cubes-2",
+  "productName": "Demo Spice Seasoning Cubes 40 × 10 g (fictional)",
+  "category": "Food",
+  "topic": "no_dates",
+  "reference": {
+   "src": "/game/q/944217e27fda.jpg",
+   "label": "Demo Spice Seasoning Cubes, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/ff183df350a0.jpg",
+   "label": "Demo Spice Seasoning Cubes, back label (simulated counterfeit)"
+  },
+  "explanation": "The batch number and the manufacturing and expiry dates are missing.",
+  "differences": [
+   "No batch number",
+   "No manufacturing or expiry date",
+   "Genuine packs are traceable by batch and date"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-cubes-3",
+  "productName": "Demo Spice Seasoning Cubes 40 × 10 g (fictional)",
+  "category": "Food",
+  "topic": "no_care",
+  "reference": {
+   "src": "/game/q/77af69ec29d4.jpg",
+   "label": "Demo Spice Seasoning Cubes, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/6d2c57779e49.jpg",
+   "label": "Demo Spice Seasoning Cubes, side panel (simulated counterfeit)"
+  },
+  "explanation": "There is no customer-care contact and the storage advice is just “Store anyhow.”",
+  "differences": [
+   "No customer-care contact",
+   "Vague storage advice (“Store anyhow.”)",
+   "Genuine makers give clear contact and storage details"
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-soap-1",
+  "productName": "Demo Clean Antibacterial Soap 110 g (fictional)",
+  "category": "Household",
+  "topic": "misaligned",
+  "reference": {
+   "src": "/game/q/a96a63e92d77.jpg",
+   "label": "Demo Clean Antibacterial Soap, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/b97252d29dd7.jpg",
+   "label": "Demo Clean Antibacterial Soap, front (simulated counterfeit)"
+  },
+  "explanation": "The label artwork is printed crooked and the logo text is off-centre.",
+  "differences": [
+   "Label printed at an angle",
+   "Logo text is off-centre in its badge",
+   "Careless printing is a warning sign"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-soap-2",
+  "productName": "Demo Clean Antibacterial Soap 110 g (fictional)",
+  "category": "Household",
+  "topic": "exp_before_mfg",
+  "reference": {
+   "src": "/game/q/2a4f81c42157.jpg",
+   "label": "Demo Clean Antibacterial Soap, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/bcec3fd7f7b4.jpg",
+   "label": "Demo Clean Antibacterial Soap, back label (simulated counterfeit)"
+  },
+  "explanation": "The expiry date (10/05/2026) is earlier than the manufacturing date (10/11/2026) — that is impossible.",
+  "differences": [
+   "Expiry date comes before the manufacturing date",
+   "Dates on a genuine pack are always consistent",
+   "Always read MFG and EXP together"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-soap-3",
+  "productName": "Demo Clean Antibacterial Soap 110 g (fictional)",
+  "category": "Household",
+  "topic": "bad_grammar",
+  "reference": {
+   "src": "/game/q/92408eeb63fc.jpg",
+   "label": "Demo Clean Antibacterial Soap, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/98c0f710ab1f.jpg",
+   "label": "Demo Clean Antibacterial Soap, side panel (simulated counterfeit)"
+  },
+  "explanation": "The directions are full of grammar and spelling mistakes instead of clear instructions.",
+  "differences": [
+   "Broken grammar in the directions",
+   "Misspellings: “everytime”, “familys”, “childs”",
+   "Genuine packs are carefully proofread"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-milk-1",
+  "productName": "Demo Dairy Evaporated Milk 160 g (fictional)",
+  "category": "Food",
+  "topic": "smudged_print",
+  "reference": {
+   "src": "/game/q/6ba92f02fa95.jpg",
+   "label": "Demo Dairy Evaporated Milk, front (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/517961df1d85.jpg",
+   "label": "Demo Dairy Evaporated Milk, front (simulated counterfeit)"
+  },
+  "explanation": "The whole label is soft and smudged — poor print quality is a common sign of copying.",
+  "differences": [
+   "Blurry, smeared printing across the label",
+   "Text edges aren’t crisp",
+   "Genuine factories print sharply"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-milk-2",
+  "productName": "Demo Dairy Evaporated Milk 160 g (fictional)",
+  "category": "Food",
+  "topic": "no_maker",
+  "reference": {
+   "src": "/game/q/021d89f2f9e0.jpg",
+   "label": "Demo Dairy Evaporated Milk, back label (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/2841a8d0d76c.jpg",
+   "label": "Demo Dairy Evaporated Milk, back label (simulated counterfeit)"
+  },
+  "explanation": "There is no manufacturer name or address, so nobody is accountable for the product.",
+  "differences": [
+   "“Manufactured by” details are missing",
+   "No address to trace the product to",
+   "Genuine packs name their manufacturer"
+  ],
+  "difficulty": "medium",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ },
+ {
+  "id": "sim-milk-3",
+  "productName": "Demo Dairy Evaporated Milk 160 g (fictional)",
+  "category": "Food",
+  "topic": "no_care",
+  "reference": {
+   "src": "/game/q/f7122bae911c.jpg",
+   "label": "Demo Dairy Evaporated Milk, side panel (simulated reference)"
+  },
+  "simulated": {
+   "src": "/game/q/5b447fa05893.jpg",
+   "label": "Demo Dairy Evaporated Milk, side panel (simulated counterfeit)"
+  },
+  "explanation": "There is no customer-care contact and the storage advice is just “Store anyhow.”",
+  "differences": [
+   "No customer-care contact",
+   "Vague storage advice (“Store anyhow.”)",
+   "Genuine makers give clear contact and storage details"
+  ],
+  "difficulty": "hard",
+  "contentSource": "generated:scripts/make-game-questions.py",
+  "classification": "educational_simulation",
+  "reviewStatus": "approved",
+  "publicationStatus": "published"
+ }
+]
