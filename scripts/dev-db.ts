@@ -22,7 +22,8 @@ const storage = args[1] ?? env.LOCAL_STORAGE_DIR ?? ".data/storage";
 const url = await recreateDatabase(base, name);
 const migrations = readdirSync("supabase/migrations").filter((f) => f.endsWith(".sql")).sort().map((f) => `supabase/migrations/${f}`);
 const seed = demo ? ["supabase/seed/dev_accounts.sql", "supabase/seed/dev_seed.sql"] : ["supabase/seed/dev_accounts.sql"];
-await applySqlFiles(url, ["supabase/tests/00_supabase_shim.sql", ...migrations, ...seed, "supabase/seed/dev_rules.sql"]);
+await applySqlFiles(url, ["supabase/tests/00_supabase_shim.sql", ...migrations, ...seed, "supabase/seed/dev_rules.sql",
+  "supabase/seed/dev_usage_collection.sql"]); // local only: usage collection on, labelled "LOCAL TEST ONLY — not an approval"
 if (!demo) {
   console.log(`dev database ${name} ready — clean (staff accounts and rules only)`);
   process.exit(0);

@@ -14,6 +14,7 @@ import { BARCODE_NOT_AVAILABLE, BARCODE_NOT_AVAILABLE_DETAIL } from "@/lib/verif
 import { requestPrefill, scanFlags } from "@/lib/server/user-actions";
 import { getAccountEmail } from "@/lib/server/profile";
 import { RequestVerificationForm } from "@/components/RequestVerificationForm";
+import { requestDraftOwner } from "@/lib/server/request-draft-owner";
 import { NotifyLink } from "./NotifyLink";
 import { isDemoMode } from "@/lib/server/demo";
 import { DemoResult } from "./DemoResult";
@@ -94,7 +95,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
         <Nav />
         <main className={`${styles.page} ${styles.notFoundPage}`} data-testid="result-page" data-verdict={r.verdict} data-view="product-not-found">
           <div className={styles.notFound}>
-            <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} prefill={prefill} header={
+            <RequestVerificationForm scanId={r.scanId} alreadyRequested={flags.requested} defaultEmail={defaultEmail} prefill={prefill} draftOwner={requestDraftOwner(userId)} header={
               <header className={`${styles.head} ${styles.notFoundHead}`}>
                 {/* One neutral status: icon, heading, one line — unregistered is not counterfeit. The shortcut to the
                     form below sits on the icon's line, right-aligned; the icon stays centred (Phase 35). This header is

@@ -23,6 +23,8 @@
     "db:reset-local": "node scripts/reset-local.ts",
     "test:e2e:real": "bash scripts/e2e-real.sh",
     "storage:purge": "node scripts/purge-storage.ts",
+    "storage:cleanup-request-photos": "node scripts/cleanup-request-photos.ts",
+    "test:e2e:auth-refresh": "bash scripts/e2e-auth-refresh.sh",
     "test:storage": "bash scripts/test-storage-purge.sh",
     "test:ai-protection": "node scripts/test-ai-protection.ts",
     "ai:usage": "node scripts/ai-usage.ts",

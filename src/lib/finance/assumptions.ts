@@ -3,9 +3,11 @@ import { z } from "zod";
 /**
  * Phase 40A planning assumptions (stored as immutable versions in public.finance_assumption_versions). These are
  * PLANNING inputs from the executive pricing report and its tax addendum — not confirmed tax positions, not invoices.
- * Ranges mirror the database check constraint, so a version the app accepts is one the database accepts.
+ * Strict: unknown keys are rejected. Keys, JSON types, ranges and integer fields are mirrored EXACTLY by the database
+ * function public.finance_assumptions_valid (migration 14); tests/server/finance-assumptions-sql.test.ts fails if the
+ * two diverge, so a version the app accepts is one the database accepts and vice versa.
  */
-export const Assumptions = z.object({
+export const Assumptions = z.strictObject({
   /** Output VAT carved out of the VAT-inclusive package price when P.O.V.A charges VAT (standard scenario). */
   outputVatRate: z.number().min(0).max(0.5),
   /** VAT on foreign AI/cloud bills: a cost while VAT-exempt (small-company scenario), recovered once registered. */

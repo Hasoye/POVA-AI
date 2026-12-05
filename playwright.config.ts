@@ -52,6 +52,12 @@ export default defineConfig({
       },
       testMatch: /surface-regression/
     },
+    // BUG-02: Supabase-provider server + local fake Supabase Auth (scripts/e2e-auth-refresh.sh) — session refresh.
+    {
+      name: "auth-refresh",
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, baseURL: process.env.E2E_AUTH_BASE_URL ?? "http://localhost:3300", launchOptions: { executablePath: chrome } },
+      testMatch: /auth-refresh/
+    },
     // DEMO_MODE server (scripts/e2e-demo.sh: only DEMO_MODE=true in its environment). Fake camera for the mobile path.
     {
       name: "demo",

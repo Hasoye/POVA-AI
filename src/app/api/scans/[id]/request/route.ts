@@ -43,6 +43,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const body = RequestInput.safeParse(fields);
   if (!body.success) return fail(400, body.error.issues.some((i) => i.path[0] === "notifyEmail") ? "invalid_email" : "invalid_input");
   const r = await requestVerification(userId, id, body.data, images, scanImageId);
-  if (r.ok) return json({ ok: true }, 201);
-  return fail({ not_found: 404, already_requested: 409, invalid_image: 400, invalid_input: 400 }[r.reason], r.reason);
+  // 201 + the new request's id ONLY after the request and its photos are committed; the form shows success only then.
+  if (r.ok) return json({ ok: true, requestId: r.requestId }, 201);
+  return fail({ not_found: 404, already_requested: 409, invalid_image: 400, invalid_input: 400, storage_unavailable: 503, database_unavailable: 503,
+    scan_photo_unavailable: 422, outcome_unknown: 503 }[r.reason], r.reason);
 }

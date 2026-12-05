@@ -246,3 +246,55 @@ No test makes a live Gemini request; everything runs on local databases.
   failing and blocked by a lock.
 - `tests/e2e/admin-costs.spec.ts`: access control, every section, measurement and recording-health panels, audited
   assumption changes, invalid input refused.
+
+## Phase 40A — final security remediation and Product Not Found reliability (2026-12-04)
+
+- `npm run test:db` runs migrations 1–14 with suites 10, 20 and 30; `WITHOUT_GAME=1 npm run test:db` runs migrations
+  1–12 + 14 (13 deferred, as in production) with suites 10 and 30. Suite 30 creates its own fixtures (ids `c…`) and no
+  longer depends on the game suite. It covers: seeds effective at execution time with a separate research date; the
+  governance switch (collection off by default, refused for the app while off, owner-only, needs an approved retention
+  period and reference); forged/backdated/future timestamps refused for every application role; occurrence-time window;
+  scans that do not exist; impossible token and cost values refused, suspicious ones kept and flagged by the database;
+  full assumption validation (missing / unknown keys, strings, booleans, objects, nulls, ranges, integers, > 8 KiB,
+  arrays, scalars); historical invoices; an API-shaped login (`pova_test_authenticator`) unable to SET ROLE to the owner
+  or to use custom settings; trigger functions not callable; a mistaken EXECUTE grant still refused by the anonymiser;
+  function EXECUTE / search_path / SECURITY DEFINER inventory; staff account deletion keeping accountability; consumer
+  erasure, orphaned and retention anonymisation preserving every total; the immutable anonymisation log.
+- `tests/server/finance-assumptions-sql.test.ts`: the database's assumption key table equals the zod schema (keys,
+  bounds, integer and nullable fields, strictness); the shared "version in force" rule.
+- `tests/server/product-request.test.ts` and `tests/server/request-submit-outcome.test.ts`: Product Not Found — success
+  only after the request and its photos commit together; storage / database failures save nothing and remove stored
+  photos; duplicates and races; only a 201 with the request id (or a 409 already_requested) is shown as saved.
+- `tests/e2e/user-features-product-request.spec.ts` (desktop) and `tests/e2e/surface-regression-product-request.spec.ts`
+  (scripted camera): database-confirmed submissions; proxy 200 pages, redirects, bare 201s and network loss never show
+  "Thank you"; injected photo-storage and database failures save nothing and leave no orphaned photo; double click,
+  repeated and concurrent submissions; signed-out, someone else's scan, cross-site and expired sign-in (typed details
+  restored after signing in again); name only, name + manufacturer, no email (API), extra photos, invalid photo; staff
+  Product Requests grouping and demand counts; persistence across reload and sign-out.
+
+## Phase 40A release candidate — reliability hardening (2026-12-04)
+
+- `npm run test:e2e:auth-refresh` (`scripts/e2e-auth-refresh.sh`): BUG-02. The production build with
+  `AUTH_PROVIDER=supabase` against a LOCAL fake Supabase Auth (`tests/support/fake-gotrue.ts`: email OTP, rotating
+  single-use refresh tokens with a 10-second reuse interval, expiring HS256 access tokens). Admin, reviewer and consumer
+  sessions with an expiring token load their pages with exactly one refresh, the new tokens are stored, no
+  render-time cookie error; an invalid refresh token signs out with one redirect; concurrent requests; separate
+  accounts; sign-out; private/no-store responses; no token in pages or logs. Not reproduced locally: the real Supabase
+  Auth service, Vercel's runtime and CDN.
+- `tests/e2e/user-features-product-request.spec.ts` adds: a database connection lost inside the save (photos kept,
+  "couldn't confirm", retry saved once) followed by cleanup safety checks (see release limitations below); a kept
+  scan photo that was purged; browser draft privacy across accounts in one tab.
+- Unit: `request-photo-cleanup.test.ts`, `request-draft.test.ts`, and ambiguous-commit / purged-photo cases in
+  `product-request.test.ts`.
+- `admin-registration.spec.ts` uses letters-only tags in product names: about 2.4 % of base-36 tags contained a
+  digit + unit pattern ("c1l30j" → "1 l") that the size parser read as the product size (the intermittent
+  "Correct the product details" failure).
+
+## Release limitations: request photo cleanup
+
+- Destructive orphan-photo cleanup is temporarily disabled.
+- The operator command rejects --apply before connecting to the database or storage.
+- Dry runs do not delete photos but do record a count-only security event.
+- Re-enable deletion only after verifying database/storage environment pairing and concurrent-write safety.
+- Cleanup selection and deletion safeguards remain covered by unit tests.
+- Do not execute the cleanup command against production without an approved operational change.

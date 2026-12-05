@@ -46,7 +46,12 @@ const referenced: Record<string, Set<string>> = {
   "reference-provenance": new Set((await sql<{ p: string }[]>`select storage_path as p from public.reference_provenance_assets`).map((r) => r.p)),
   "counterfeit-assets": new Set((await sql<{ p: string }[]>`select storage_path as p from public.counterfeit_pattern_assets`).map((r) => r.p))
 };
+// Product Not Found photos are stored BEFORE their request commits: a folder named after an existing request id is
+// always kept (even without photo rows), and other request photos only go after the same 24 h grace as
+// scripts/cleanup-request-photos.ts (src/lib/request-photo-cleanup.ts).
+const committedRequests = new Set((await sql<{ id: string }[]>`select id::text as id from public.product_verification_requests`).map((r) => r.id));
 await sql.end();
+const REQUEST_PHOTO_GRACE_MS = 24 * 60 * 60 * 1000;
 
 async function walk(d: string): Promise<string[]> {
   const out: string[] = [];
@@ -65,8 +70,9 @@ for (const [bucket, keep] of Object.entries(referenced)) {
     // Grace period: never delete files younger than 10 minutes (upload in progress). Staff photos waiting to be saved
     // live under staging/ and are kept for STAGING_MAX_AGE_MS (48 h) — the same rule as the production cleanup job
     // (src/lib/server/upload-cleanup.ts), so nothing a valid upload grant could still attach is removed.
-    const grace = rel.startsWith("staging/") ? STAGING_MAX_AGE_MS : 10 * 60_000;
-    if (keep.has(rel) || Date.now() - (await stat(f)).mtimeMs < grace) continue;
+    const grace = rel.startsWith("staging/") ? STAGING_MAX_AGE_MS : bucket === "request-images" ? REQUEST_PHOTO_GRACE_MS : 10 * 60_000;
+    if (keep.has(rel) || (bucket === "request-images" && committedRequests.has(rel.split("/")[0] ?? ""))) continue;
+    if (Date.now() - (await stat(f)).mtimeMs < grace) continue;
     if (!dry) await rm(f, { force: true });
     removed++;
   }

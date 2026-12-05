@@ -9,6 +9,13 @@ import { expect, test } from "./pw";
  */
 const FRONT = path.join(import.meta.dirname, "fixtures", "product.jpg");
 const BACK = path.join(import.meta.dirname, "fixtures", "real", "genuine-back.jpg");
+/**
+ * A unique LETTERS-ONLY tag for product names. uniq() is base-36 and about 2.4 % of its values contain a digit followed
+ * by a unit-like letter run ("c1l30j" reads as "1 l"), which the size parser (src/lib/catalogue/matching.ts quantity())
+ * then treats as the product's size — the cause of the intermittent "Correct the product details" failure (expected
+ * "… 500 ml", got "Demo Dairy Drink c1l30j"). The assertions are unchanged; only the random test data is made neutral.
+ */
+const tag = () => uniq().replace(/\d/g, (d) => "abcdefghij"[Number(d)] ?? "x");
 
 async function adminLogin(page: Page) {
   await page.goto("/admin/login");
@@ -25,7 +32,7 @@ test("AI-assisted Add product: suggestions fill empty fields only, typed values 
   await adminLogin(page);
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
-  const typed = `Testbrand Lotion ${uniq()} 400 ml`;
+  const typed = `Testbrand Lotion ${tag()} 400 ml`;
   await page.getByTestId("new-product").fill(typed); // the admin's own entry
   await form.getByTestId("ref-photo-front").setInputFiles(FRONT);
   await form.getByTestId("ref-photo-back").setInputFiles(BACK);
@@ -91,7 +98,7 @@ test("dates: an impossible or unparseable date is refused with a clear message (
   await adminLogin(page);
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
-  await page.getByTestId("new-product").fill(`Datebrand Cream ${uniq()} 50 ml`);
+  await page.getByTestId("new-product").fill(`Datebrand Cream ${tag()} 50 ml`);
   await page.getByTestId("new-category").selectOption("cosmetics");
   await page.getByTestId("new-manufacturer").fill("Date Maker");
   const neutral = await solidPng(page, "#7a7a7a", "pack.png", true);
@@ -108,7 +115,7 @@ test("Phase 33: 'Correct the product details' pre-fills the edit form from the s
   await adminLogin(page);
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
-  const typed = `Fixbrand Drink ${uniq()} 400 ml`;
+  const typed = `Fixbrand Drink ${tag()} 400 ml`;
   await page.getByTestId("new-product").fill(typed);
   await form.getByTestId("ref-photo-front").setInputFiles(FRONT);
   await form.getByTestId("ref-photo-back").setInputFiles(BACK);
@@ -177,7 +184,7 @@ test("Phase 33–34: buttons react at once; drag and drop; remove added and save
   // Read, then replace a photo: the reading (and the record submitted with it) is dropped.
   await form.getByTestId("ref-photo-back").setInputFiles(BACK);
   await expect(form.getByTestId("ref-photo-back-slot")).toHaveAttribute("data-state", "done");
-  await page.getByTestId("new-product").fill(`Dropbrand Gel ${uniq()} 75 ml`);
+  await page.getByTestId("new-product").fill(`Dropbrand Gel ${tag()} 75 ml`);
   await form.getByTestId("ai-read").click();
   await expect(form.getByTestId("ai-results")).toBeVisible();
   // "Use all photo readings": replaces the clearly read values that differ, marks each, saves nothing.
@@ -193,7 +200,7 @@ test("Phase 33–34: buttons react at once; drag and drop; remove added and save
   await page.goto("/admin"); // a fresh form (same-URL hash navigation would keep the old one)
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
-  const typed = `Removebrand Gel ${uniq()} 75 ml`;
+  const typed = `Removebrand Gel ${tag()} 75 ml`;
   await page.getByTestId("new-product").fill(typed);
   const count = form.getByTestId("photo-count");
   await expect(count).toHaveText("0 photos added");
@@ -236,7 +243,7 @@ test("Phase 33–34: buttons react at once; drag and drop; remove added and save
   await page.goto("/admin"); // a fresh form (same-URL hash navigation would keep the old one)
   await page.goto("/admin/catalogue?add=1#add-product");
   const form = page.getByTestId("add-product-form");
-  await page.getByTestId("new-product").fill(`Savedbrand Cream ${uniq()} 50 ml`);
+  await page.getByTestId("new-product").fill(`Savedbrand Cream ${tag()} 50 ml`);
   await page.getByTestId("new-category").selectOption("cosmetics");
   await page.getByTestId("new-manufacturer").fill("Saved Maker");
   const neutral = await solidPng(page, "#7a7a7a", "pack.png", true);

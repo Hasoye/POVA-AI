@@ -32,12 +32,13 @@ export const OUTCOME_LABEL: Record<SessionOutcome, string> = {
  *                    no exchange rate) — or counters that can't be reconciled.
  *  - recording_gap:  the durable counter shows more provider requests than there are usage records: records were lost.
  */
-export type Measurement = "historical" | "in_progress" | "measured" | "zero_cost" | "partial" | "recording_gap";
+export type Measurement = "unavailable" | "historical" | "in_progress" | "measured" | "zero_cost" | "partial" | "recording_gap";
 export const MEASUREMENT_LABEL: Record<Measurement, string> = {
   measured: "Fully measured",
   zero_cost: "Genuinely no provider spend",
   partial: "Partially measured (some requests without a cost)",
-  recording_gap: "Missing usage records (recording failed)",
+  recording_gap: "Missing usage records (possible recording failure)",
+  unavailable: "Measurement unavailable (collection or privacy restrictions)",
   in_progress: "Still in progress",
   historical: "Before cost instrumentation (not measured)"
 };
@@ -56,6 +57,8 @@ export interface SessionRow {
   nextAction: string | null;
   /** Started after cost instrumentation began. */
   instrumented: boolean;
+  /** Complete measurement cannot be established. */
+  coverageUnavailable?: boolean;
   /** Provider requests the usage guard reserved for this scan (durable counter); null = not available. */
   reservedRequests: number | null;
   /** Usage records of requests that actually went to the provider. */
@@ -82,6 +85,7 @@ export function classifySession(s: SessionRow, now: Date): SessionOutcome {
 export function classifyMeasurement(s: SessionRow, outcome: SessionOutcome): Measurement {
   if (!s.instrumented) return "historical";
   if (outcome === "in_progress") return "in_progress";
+  if (s.coverageUnavailable) return "unavailable";
   const reserved = s.reservedRequests;
   if (reserved !== null && reserved > s.sentRequests) return "recording_gap";
   if (reserved === null || reserved < s.sentRequests) return "partial"; // counters unavailable or inconsistent: can't confirm
@@ -133,7 +137,7 @@ export interface SessionMetrics {
 }
 
 const OUTCOMES: SessionOutcome[] = ["useful", "unsupported", "inconclusive", "system_failure", "abandoned", "in_progress"];
-const MEASUREMENTS: Measurement[] = ["measured", "zero_cost", "partial", "recording_gap", "in_progress", "historical"];
+const MEASUREMENTS: Measurement[] = ["measured", "zero_cost", "partial", "recording_gap", "unavailable", "in_progress", "historical"];
 
 export function sessionMetrics(rows: SessionRow[], now: Date): SessionMetrics {
   const byOutcome = Object.fromEntries(OUTCOMES.map((o) => [o, { sessions: 0, costNgn: 0 }])) as SessionMetrics["byOutcome"];
@@ -161,7 +165,7 @@ export function sessionMetrics(rows: SessionRow[], now: Date): SessionMetrics {
   }
   const settled = attempts - byOutcome.in_progress.sessions;
   const useful = byOutcome.useful.sessions;
-  const incomplete = byMeasurement.partial + byMeasurement.recording_gap;
+  const incomplete = byMeasurement.partial + byMeasurement.recording_gap + byMeasurement.unavailable;
   const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
   complete.sort((a, b) => a - b);

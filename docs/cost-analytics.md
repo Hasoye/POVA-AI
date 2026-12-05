@@ -2,6 +2,14 @@
 
 Private admin page: **Admin → Cost & profitability** (`/admin/costs`, admins only).
 
+## Collection is off until approved (governance)
+Nothing is recorded until the database owner records, in `public.ai_usage_governance`, BOTH an approved retention period
+(`retention_months`) and a reference to that approval (`approved_reference`, `approved_on`) and switches
+`collection_enabled` on. The database refuses usage rows from the application while it is off, and the writer skips
+them (counted as "not collected", never as failures). Application roles and admins cannot change this row. Local
+development and automated tests turn it on with `supabase/seed/dev_usage_collection.sql`, labelled
+"LOCAL TEST ONLY — not an approval". See `pova-phase40a-data-retention-and-governance-proposal.md`.
+
 ## What is recorded
 One append-only row in `public.ai_usage_events` per AI generation attempt that reaches the usage guard
 (`src/lib/server/ai-guard.ts`): originals and retries, consumer photo analysis (`consumer_frame`), consumer final
@@ -13,9 +21,11 @@ verification (`consumer_verify`), admin reference extraction (`admin_extract`) a
 - `sent = false`: refused locally before anything was sent (budget, circuit breaker, one-at-a-time). Never billable.
 - Locally rejected photos and identical photos whose earlier reading is reused make no request and are not recorded.
 
-Stored: ids that already exist (scan id), category, provider, model, attempt number, retry flag, outcome, duration,
+Stored: ids that already exist (scan id — pseudonymised personal data while the scan exists, see below), category, provider, model, attempt number, retry flag, outcome, duration,
 Gemini's token counts exactly as reported (NULL when not reported — also on error responses that carry usage), and a
-cost snapshot (rate card id, exchange-rate version, USD and NGN estimate). Not stored: prompts, responses, images, keys,
+cost snapshot (rate card id, exchange-rate version, USD and NGN estimate), the database's `recorded_at` and its anomaly
+flags (`high_tokens`, `high_cost`, `inconsistent_counts`: kept as recorded and shown to admins). Values that are
+impossible rather than unusual (over 10 million tokens or US$1,000 for one attempt) are refused. Not stored: prompts, responses, images, keys,
 emails, phone numbers, payment data.
 
 ## Reliability and performance
@@ -62,7 +72,28 @@ dispatched (looked up in the same transaction as the insert, so retries straddli
 Recorded costs are never recalculated. See `src/lib/finance/cost.ts` for the handling of missing counts.
 
 Seeded rate card: Gemini 3.5 Flash-Lite, Standard paid tier — input US$0.30, output (incl. thinking) US$2.50, cached
-input US$0.03 per 1M tokens (Gemini API pricing page, checked 3 Dec 2026). Seeded planning rate: ₦1,380 per US dollar.
+input US$0.03 per 1M tokens (Gemini API pricing page; `researched_on` 3 Dec 2026). Seeded planning rate: ₦1,380 per US
+dollar. Both seeds take effect at the moment the migration runs (`effective_from = now()`), whatever the date or time
+zone; the research date is kept separately.
+
+## Versions and time
+Each rate card has an **effective time** (`effective_from`: when it starts pricing attempts), a **research date**
+(`researched_on`: when the published rates were checked) and a **creation time** (`created_at`: set by the database).
+Assumption versions have an effective time, an exchange-rate date and a creation time. Billing records have a **billing
+period** (any past period may be recorded — historical invoices stay recordable and nothing is re-priced) and a creation
+time. For rows written by the application (admins, the app server) the database sets `created_at` / `recorded_at`
+itself and refuses supplied values that differ, refuses effective times in the past (5-minute tolerance) or more than
+400 days ahead, research and exchange-rate dates in the future, billing periods that start in the future, and usage
+occurrence times more than a day before or five minutes after its own clock. Rows written by the database owner (the
+migration, a restore, the retention function) keep their values. "Owner" is the identity the statement runs as
+(`current_user`), never a setting a session can change; the trigger functions run as the caller (SECURITY INVOKER) so
+that identity is visible to them. The version in force at an instant is chosen by one shared rule
+(`src/lib/finance/versions.ts`): latest effective time that has arrived, then latest entered.
+
+Planning assumptions are validated by the database exactly as by the app (`public.finance_assumptions_valid`: the 24
+keys, JSON numbers only, ranges, integers, the one nullable field, at most 8 KiB, unknown keys refused). If the version
+in force ever failed the app's validation, the page withholds package, tax and planning figures and says why — it never
+falls back to an older version.
 
 ## Planning assumptions
 Projected (not confirmed) operating expenses reconcile with the executive report: ₦120,000 a month for hosting, email and
@@ -71,21 +102,36 @@ as 100% foreign-billed, so non-recoverable VAT applies to it while VAT-exempt. C
 optional field. The monthly plan separates paid-package contribution from the AI cost of free welcome checks and other
 unsuccessful attempts, fixed costs, and provisional taxes; unused purchased checks are an outstanding obligation.
 
-## Data protection, retention and lawful deletion (future)
-- Usage rows contain no direct personal data. `scan_id` can indirectly link a row to a person while the scan exists.
-- There is deliberately no foreign key to `scans`: deleting a scan or an account is never blocked by cost history, and
-  the remaining uuid identifies no one once the scan is gone.
-- Rows are append-only for the application and for admins (no UPDATE/DELETE/TRUNCATE).
-- **Planned, not implemented in this phase:** an owner-run retention task, executed with the database owner's
-  credentials only, that (1) sets `scan_id` to NULL on rows older than the retention period (proposed: 24 months, to be
-  confirmed with legal advice) and on rows whose scan no longer exists, and (2) handles any individual erasure request by
-  nulling `scan_id` for that person's scans before they are deleted. It would run in a security-definer function that sets
-  a transaction-local flag which the immutability trigger honours only for `scan_id → NULL`; no application or admin role
-  would gain UPDATE or DELETE, and totals, tokens and costs stay intact for financial records.
-- Admin-entered rate, assumption and billing versions record the admin's user id (as other admin records do) and are
-  retained with the Activity Log.
+## Data protection, retention and lawful deletion
+- `scan_id` is treated as **pseudonymised personal data**: while the scan exists it can be joined to its owner. Other
+  links to the same id exist outside these tables (`rate_limits` `ai:scan:<id>` counters, Activity Log and admin review
+  records) — documented as inherited items in the governance proposal, not changed here.
+- No foreign key to `scans`: deleting a scan or an account is never blocked by cost history, and new usage rows may only
+  name a scan that exists.
+- **Implemented (owner only):** `public.ai_usage_anonymise(mode, reference, scan_ids, max_rows)` sets `scan_id` to NULL
+  (and `scan_unlinked_at`) — mode `retention` (older than the APPROVED `retention_months`; refused while none is
+  recorded), `orphaned` (scan no longer exists) or `scans` (an erasure request). Amounts, tokens, pricing snapshots and
+  categories are untouched, so totals are preserved. Each run appends counts (never ids) to
+  `public.ai_usage_anonymisation_log`, which is copied to the Activity Log. EXECUTE is revoked from anon, authenticated
+  and service_role, and the function itself refuses unless both the login identity and the active role are the owner.
+  The update trigger allows only that unlinking, and only for the owner identity.
+- No retention period is assumed. Until one is approved and recorded, collection stays off.
+- Admin-entered versions record the admin's user id WITHOUT a foreign key, so deleting a staff account neither is
+  blocked by nor erases the accountability record (the same pattern as `audit_logs.actor_id`).
 
 ## Deployment
-Apply `supabase/migrations/20261203000014_ai_cost_analytics.sql` (additive). Until it is applied the page shows
-"Cost analytics aren't available yet" and every verification works as before (writes fail fast, recording pauses, and the
-loss is counted). No new environment variables.
+Apply `supabase/migrations/20261203000014_ai_cost_analytics.sql` ON ITS OWN, in one transaction with lock and statement
+timeouts, exactly as in `pova-phase40a-revised-production-migration-and-recovery-plan.md` — never with a command that
+applies every pending migration (that would also apply the deferred game migration 13). It does not depend on 13.
+Until it is applied the page shows "Cost analytics aren't available yet" and every verification works as before (writes
+fail fast, recording pauses, and the loss is counted). After it is applied, collection stays off until approved. No new
+environment variables.
+
+## Release limitations: measurement coverage
+
+- Governance transition timestamps are audit timestamps, not exact transaction commit boundaries.
+- Session measurement coverage is deliberately conservative after collection pauses and anonymisation.
+- Unavailable measurement must not be interpreted as zero usage.
+- Reserved-request reconciliation detects possible recording gaps; it does not independently prove provider request delivery.
+- Estimated costs remain distinct from confirmed provider billing.
+- Production migration status must be verified separately before deployment.

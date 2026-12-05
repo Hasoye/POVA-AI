@@ -209,6 +209,18 @@ describe("usage instrumentation (usage guard)", () => {
     expect(written.filter((e) => !e.sent)).toEqual([expect.objectContaining({ scanId: SCAN, outcome: "refused_busy" })]);
     expect(new Set(written.map((e) => e.id)).size).toBe(written.length);
   });
+  it("while usage collection is off (governance), verification is unaffected and nothing counts as lost", async () => {
+    log.__setUsageWriterForTests(async () => "not_collected");
+    const before = log.recordingHealth();
+    script = [{ usage: full() }];
+    const r = await guard.guardedAnalyzeFrame(SCAN, "AAAA", null);
+    expect(r).toMatchObject({ ok: true });
+    expect(sends).toBe(1);
+    const after = log.recordingHealth();
+    expect(after.notCollected).toBe(before.notCollected + 1);
+    expect(after.lostEvents).toBe(before.lostEvents);
+    expect(after.failedWrites).toBe(before.failedWrites);
+  });
   it("an analytics database failure never interrupts verification, and the loss is counted", async () => {
     log.__setUsageWriterForTests(async () => { throw new Error("db down"); });
     const before = log.recordingHealth().lostEvents;
@@ -280,6 +292,71 @@ describe("verification-level metrics and measurement classes (review corrections
     // Requests made but none recorded: a gap, never "₦0".
     expect(m({ reservedRequests: 4, sentRequests: 0, estimatedNgn: 0 })).toBe("recording_gap");
   });
+
+  it("classifies intentionally uncollected usage as unavailable rather than a recording gap", () => {
+    const s = row({
+      coverageUnavailable: true,
+      reservedRequests: 5,
+      sentRequests: 0,
+      estimatedNgn: 0
+    });
+    expect(classifyMeasurement(s, classifySession(s, now))).toBe("unavailable");
+  });
+
+  it("never treats unavailable measurements as genuinely zero cost", () => {
+    const s = row({
+      coverageUnavailable: true,
+      reservedRequests: 0,
+      sentRequests: 0,
+      estimatedNgn: 0
+    });
+    expect(classifyMeasurement(s, classifySession(s, now))).toBe("unavailable");
+  });
+
+  it("excludes unavailable sessions from complete cost averages", () => {
+    const mm = sessionMetrics([
+      row({ estimatedNgn: 20 }),
+      row({
+        coverageUnavailable: true,
+        reservedRequests: null,
+        sentRequests: 0,
+        estimatedNgn: 0
+      })
+    ], now);
+
+    expect(mm.byMeasurement.unavailable).toBe(1);
+    expect(mm.byMeasurement.recording_gap).toBe(0);
+    expect(mm.completeCostSessions).toBe(1);
+    expect(mm.avgCostNgn).toBe(20);
+    expect(mm.incompleteShare).toBeCloseTo(0.5);
+    expect(mm.costPerUsefulIsLowerBound).toBe(true);
+  });
+
+  it("preserves known costs from unavailable sessions", () => {
+    const mm = sessionMetrics([
+      row({ estimatedNgn: 20 }),
+      row({
+        coverageUnavailable: true,
+        reservedRequests: null,
+        sentRequests: 1,
+        estimatedNgn: 8
+      })
+    ], now);
+
+    expect(mm.totalConsumerCostNgn).toBe(28);
+    expect(mm.completeCostSessions).toBe(1);
+    expect(mm.avgCostNgn).toBe(20);
+  });
+
+  it("continues detecting genuine gaps within reliable coverage", () => {
+    const s = row({
+      coverageUnavailable: false,
+      reservedRequests: 5,
+      sentRequests: 3
+    });
+    expect(classifyMeasurement(s, classifySession(s, now))).toBe("recording_gap");
+  });
+
   it("historical (uninstrumented) sessions are never treated as zero-cost or averaged", () => {
     const hist = Array.from({ length: 50 }, () => row({ instrumented: false, reservedRequests: null, sentRequests: 0, estimatedNgn: 0 }));
     const mm = sessionMetrics([...hist, row({ estimatedNgn: 20 })], now);
@@ -434,9 +511,10 @@ describe("commercial readiness (review corrections)", () => {
 
 // ---------------------------------------------------------------- rate versions by effective time, write failures
 describe("pricing version per attempt time (review corrections)", () => {
-  const card = (id: string, at: string, input: number) => ({ id, effective_from: new Date(at), input_usd_per_mtok: String(input), output_usd_per_mtok: "2.5", cached_input_usd_per_mtok: "0.03", thinking_usd_per_mtok: null });
+  const card = (id: string, at: string, input: number) => ({ id, effective_from: new Date(at), created_at: new Date(at), input_usd_per_mtok: String(input), output_usd_per_mtok: "2.5", cached_input_usd_per_mtok: "0.03", thinking_usd_per_mtok: null });
   const cards = [card("v2", "2026-12-10T00:00:00Z", 0.6), card("v1", "2026-12-03T00:00:00Z", 0.3)];
-  const fxs = [{ id: "fx2", effective_from: new Date("2026-12-10T00:00:00Z"), usd_ngn_rate: "1500" }, { id: "fx1", effective_from: new Date("2026-12-03T00:00:00Z"), usd_ngn_rate: "1380" }];
+  const fxs = [{ id: "fx2", effective_from: new Date("2026-12-10T00:00:00Z"), created_at: new Date("2026-12-09T00:00:00Z"), usd_ngn_rate: "1500" },
+    { id: "fx1", effective_from: new Date("2026-12-03T00:00:00Z"), created_at: new Date("2026-12-03T00:00:00Z"), usd_ngn_rate: "1380" }];
   const ev = (at: string, attemptNo = 1): import("@/lib/server/ai-usage-log").UsageEvent => ({ id: `e${attemptNo}`, callId: "c", attemptNo, isRetry: attemptNo > 1, category: "consumer_frame", scanId: SCAN,
     sent: true, outcome: "success", failureCode: null, durationMs: 10, usage: { prompt: 1000000, cached: 0, output: 0, thinking: 0, toolUse: 0, total: 1000000 }, occurredAt: new Date(at) });
   it("an original and its retry straddling a rate change are each priced with the version in force when sent", () => {

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { clearRequestDraft, readRequestDraft, saveRequestDraft } from "@/lib/request-draft";
 import { TrashIcon } from "./Icons";
 import styles from "./forms.module.css";
 
@@ -18,6 +19,32 @@ export function uploadHint(remaining: number): string {
 
 type Errors = Partial<Record<"productName" | "notifyEmail" | "images" | "form", string>>;
 
+/**
+ * What the server's reply means. ONLY a 201 JSON reply carrying the new request's id is a confirmed save; a 409
+ * "already_requested" means an earlier submission for this scan is already saved. Anything else — another 2xx (e.g. a
+ * page served by a proxy, a sign-in page after a redirect), a redirect (not followed: redirect "manual"), an error,
+ * or no reply — is NOT a success, and the form stays filled in.
+ */
+export type SubmitOutcome = "saved" | "already" | "offline" | "expired" | "invalid_email" | "invalid_image" | "rate_limited"
+  | "not_found" | "unavailable" | "unconfirmed" | "outcome_unknown" | "scan_photo_unavailable";
+export async function interpretSubmit(res: Response | null): Promise<SubmitOutcome> {
+  if (!res) return "offline";
+  if (res.type === "opaqueredirect" || res.status === 0) return "unconfirmed";
+  const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
+  const body = isJson ? ((await res.json().catch(() => null)) as { ok?: unknown; requestId?: unknown; error?: unknown } | null) : null;
+  if (res.status === 201 && body?.ok === true && typeof body.requestId === "string" && body.requestId.length > 0) return "saved";
+  if (res.status === 409 && body?.error === "already_requested") return "already";
+  if (res.status === 401) return "expired";
+  if (body?.error === "invalid_email") return "invalid_email";
+  if (body?.error === "invalid_image" || res.status === 413) return "invalid_image";
+  if (res.status === 429) return "rate_limited";
+  if (res.status === 404 && body?.error === "not_found") return "not_found";
+  if (res.status === 422 && body?.error === "scan_photo_unavailable") return "scan_photo_unavailable";
+  if (res.status === 503 && body?.error === "outcome_unknown") return "outcome_unknown";
+  if (res.status === 503) return "unavailable";
+  return "unconfirmed";
+}
+
 /** What the scan already read (server-side, from the stored scan): empty strings / null when it wasn't read. */
 export interface RequestPrefill { productName: string; manufacturerName: string; image: { id: string } | null }
 
@@ -28,8 +55,10 @@ export interface RequestPrefill { productName: string; manufacturerName: string;
  * "Upload product image" adds optional extra photos (scan photo + extras ≤ 3).
  * Email is prefilled for email-verified users (editable) and required so we can notify them.
  */
-export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail = "", header, prefill }: {
+export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail = "", header, prefill, draftOwner = "" }: {
   scanId: string; alreadyRequested: boolean; defaultEmail?: string;
+  /** Opaque per-account tag (server-computed) that scopes browser drafts to the signed-in account. */
+  draftOwner?: string;
   /** Page heading shown above the form; the thank-you state replaces it. */
   header?: ReactNode;
   prefill?: RequestPrefill;
@@ -41,8 +70,24 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
   const replacing = useRef(false);
   const [email, setEmail] = useState(defaultEmail);
   const [files, setFiles] = useState<File[]>([]);
-  const [state, setState] = useState<"idle" | "sending" | "done">(alreadyRequested ? "done" : "idle");
+  const [state, setState] = useState<"idle" | "sending" | "done" | "already">(alreadyRequested ? "already" : "idle");
   const [errors, setErrors] = useState<Errors>({});
+  const sending = useRef(false); // one submission at a time, even before React re-renders the disabled button
+  const restored = useRef(false);
+
+  // The typed product name and manufacturer survive an expired sign-in, a reload or a failed attempt (this tab only,
+  // this account only, 24 h; cleared once saved). The email and photos are never kept in the browser: the email comes
+  // back from the account, extra photos are added again. See src/lib/request-draft.ts.
+  useEffect(() => {
+    if (restored.current || !draftOwner) return;
+    restored.current = true;
+    if (alreadyRequested) { clearRequestDraft(draftOwner, scanId); readRequestDraft(draftOwner, scanId); return; }
+    const d = readRequestDraft(draftOwner, scanId);
+    if (d) { setProductName(d.p); setManufacturerName(d.m); }
+  }, [scanId, alreadyRequested, draftOwner]);
+  function saveDraft(next: { p?: string; m?: string }) {
+    if (draftOwner) saveRequestDraft(draftOwner, scanId, { p: next.p ?? productName, m: next.m ?? manufacturerName });
+  }
   const fileInput = useRef<HTMLInputElement>(null);
   const uid = useId();
 
@@ -82,6 +127,8 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
       document.getElementById(`${uid}-${e.productName ? "product" : "email"}`)?.focus();
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     setState("sending");
     const body = new FormData();
     body.set("productName", productName.trim());
@@ -89,17 +136,38 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
     body.set("notifyEmail", email.trim());
     if (scanImage) body.set("scanImageId", scanImage.id); // the scan's own photo, by reference (copied server-side)
     for (const f of files) body.append("images", f);
-    const res = await fetch(`/api/scans/${scanId}/request`, { method: "POST", body }).catch(() => null);
-    if (res && (res.ok || res.status === 409)) return setState("done");
+    const res = await fetch(`/api/scans/${scanId}/request`, {
+      method: "POST", body, redirect: "manual", cache: "no-store", headers: { accept: "application/json" }
+    }).catch(() => null);
+    const outcome = await interpretSubmit(res);
+    sending.current = false;
+    if (outcome === "saved" || outcome === "already") {
+      if (draftOwner) clearRequestDraft(draftOwner, scanId);
+      return setState(outcome === "saved" ? "done" : "already");
+    }
     setState("idle");
-    const code = res ? ((await res.json().catch(() => ({}))) as { error?: string }).error : undefined;
-    if (code === "invalid_email") return setErrors({ notifyEmail: "Enter a valid email address." });
-    if (code === "invalid_image" || res?.status === 413) return setErrors({ images: "One of the images couldn't be used. Remove it and try another photo." });
-    setErrors({ form: !res ? "You appear to be offline. Check your connection and try again."
-      : res.status === 429 ? "Too many requests. Please try again later." : "Something went wrong. Please try again." });
+    saveDraft({});
+    if (outcome === "scan_photo_unavailable") {
+      // The kept scan photo is gone (e.g. removed after the retention period). Nothing was sent; the photo is taken off
+      // the form so the person can see it and submit again without it, or add a photo of their own.
+      setScanImage(null);
+      return setErrors({ images: "The photo from your scan is no longer available, so your request wasn't sent. It has been removed from the form — submit again without it, or add a photo." });
+    }
+    if (outcome === "invalid_email") return setErrors({ notifyEmail: "Enter a valid email address." });
+    if (outcome === "invalid_image") return setErrors({ images: "One of the images couldn't be used. Remove it and try another photo." });
+    const form: Record<Exclude<SubmitOutcome, "saved" | "already" | "invalid_email" | "invalid_image" | "scan_photo_unavailable">, string> = {
+      offline: "You appear to be offline. Your request wasn't sent — check your connection and try again.",
+      expired: "Your sign-in has expired, so your request wasn't sent. Sign in again and submit — what you typed is kept.",
+      rate_limited: "Too many requests. Your request wasn't sent — please try again later.",
+      not_found: "We couldn't find this scan in your account, so your request wasn't sent.",
+      unavailable: "We couldn't save your request just now, so nothing was sent. Please try again in a moment.",
+      unconfirmed: "We couldn't confirm that your request was saved. Please try again.",
+      outcome_unknown: "We couldn't confirm whether your request was saved. Please try again in a moment — if it was saved, we'll tell you."
+    };
+    setErrors({ form: form[outcome] });
   }
 
-  if (state === "done") return <RequestSubmitted />;
+  if (state === "done" || state === "already") return <RequestSubmitted already={state === "already"} />;
 
   return (
     <>
@@ -111,14 +179,14 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${uid}-product`}>Product name</label>
-        <input id={`${uid}-product`} className={styles.input} value={productName} onChange={(e) => { setProductName(e.target.value); setErrors((x) => ({ ...x, productName: undefined })); }}
+        <input id={`${uid}-product`} className={styles.input} value={productName} onChange={(e) => { setProductName(e.target.value); saveDraft({ p: e.target.value }); setErrors((x) => ({ ...x, productName: undefined })); }}
           placeholder="Enter name" maxLength={160} autoComplete="off" aria-invalid={!!errors.productName}
           aria-describedby={errors.productName ? `${uid}-product-err` : undefined} data-testid="request-product" />
         {errors.productName && <p id={`${uid}-product-err`} className={styles.error} data-testid="request-product-error">{errors.productName}</p>}
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={`${uid}-maker`}>Manufacturer / Company <span className={styles.optional}>(optional)</span></label>
-        <input id={`${uid}-maker`} className={styles.input} value={manufacturerName} onChange={(e) => setManufacturerName(e.target.value)} placeholder="Enter name" maxLength={160} autoComplete="organization" data-testid="request-manufacturer" />
+        <input id={`${uid}-maker`} className={styles.input} value={manufacturerName} onChange={(e) => { setManufacturerName(e.target.value); saveDraft({ m: e.target.value }); }} placeholder="Enter name" maxLength={160} autoComplete="organization" data-testid="request-manufacturer" />
       </div>
       <div className={styles.field}>
         <span className={styles.label} id={`${uid}-upload-label`}>Upload product image <span className={styles.optional}>(optional)</span></span>
@@ -177,11 +245,12 @@ export function RequestVerificationForm({ scanId, alreadyRequested, defaultEmail
 }
 
 /** Thank-you state + "Spot the original" promo (Play now opens the game). */
-export function RequestSubmitted() {
+export function RequestSubmitted({ already = false }: { already?: boolean }) {
   return (
-    <div className={styles.doneWrap} data-testid="request-done">
+    <div className={styles.doneWrap} data-testid="request-done" data-state={already ? "already" : "saved"}>
       <div className={styles.done}>
         <h2 className={styles.doneTitle} tabIndex={-1} ref={(el) => el?.focus()}>Thank you for your submission.</h2>
+        {already && <p className={styles.doneSub} data-testid="request-already">We already have your request for this scan.</p>}
         <p className={styles.doneSub}>Our team will verify the official product version, and you&apos;ll be notified via email once it&apos;s added to our database.</p>
         <Link href="/scan" className={styles.submit} data-testid="request-verify-another">Verify another product <img src="/figma/arrow-right-white.svg" alt="" width={20} height={20} /></Link>
       </div>

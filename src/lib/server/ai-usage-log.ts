@@ -1,5 +1,6 @@
 import "server-only";
 import { estimateAttemptCost, toNgn, type RateCard } from "@/lib/finance/cost";
+import { inForceAt } from "@/lib/finance/versions";
 import type { ProviderUsage } from "./ai";
 import { asService, type Tx } from "./db";
 
@@ -23,6 +24,11 @@ import { asService, type Tx } from "./db";
  *  - Each attempt is priced with the rate card and exchange rate in force at the moment THAT attempt was sent, read in
  *    the same transaction as the insert (no cache), so requests and retries straddling a rate change are each
  *    priced correctly.
+ *  - Governance gate (final remediation): nothing is recorded while public.ai_usage_governance.collection_enabled is
+ *    false (the default until an approved retention period and approval reference are recorded by the database
+ *    owner). The flag is read in the same transaction as the insert, and the database also refuses usage rows from the
+ *    app while collection is off. Skipped events are counted as "not collected", never as failures.
+ *  - The database sets recorded_at and the anomaly flags; the app sends neither.
  *  - Nothing here sends an AI request, calls an external rate service or polls anything.
  */
 
@@ -56,7 +62,7 @@ const PAUSE_AFTER_PERMANENT_MS = 60_000;
 const PAUSE_AFTER_TIMEOUT_MS = 15_000;
 const MAX_IN_FLIGHT = 20;
 
-const local = { written: 0, failedWrites: 0, lostEvents: 0, skippedWhilePaused: 0, lastFailureAt: null as string | null, since: new Date().toISOString() };
+const local = { written: 0, notCollected: 0, failedWrites: 0, lostEvents: 0, skippedWhilePaused: 0, lastFailureAt: null as string | null, since: new Date().toISOString() };
 let pausedUntil = 0;
 let inFlight = 0;
 
@@ -70,12 +76,12 @@ export function isBillableProvider(provider: string): boolean {
   return provider !== "dev";
 }
 
-interface CardRow { id: string; effective_from: Date; input_usd_per_mtok: string; output_usd_per_mtok: string; cached_input_usd_per_mtok: string | null; thinking_usd_per_mtok: string | null }
-interface FxRow { id: string; effective_from: Date; usd_ngn_rate: string }
+interface CardRow { id: string; effective_from: Date; created_at: Date; input_usd_per_mtok: string; output_usd_per_mtok: string; cached_input_usd_per_mtok: string | null; thinking_usd_per_mtok: string | null }
+interface FxRow { id: string; effective_from: Date; created_at: Date; usd_ngn_rate: string }
 
-/** The version in force at `at`: the latest whose effective date has arrived (rows sorted newest first). */
-export function versionAt<T extends { effective_from: Date }>(rows: T[], at: Date): T | null {
-  return rows.find((r) => r.effective_from.getTime() <= at.getTime()) ?? null;
+/** The version in force at `at` — the shared rule in src/lib/finance/versions.ts (the dashboard uses the same one). */
+export function versionAt<T extends { effective_from: Date; created_at: Date }>(rows: T[], at: Date): T | null {
+  return inForceAt(rows, at, (r) => r.effective_from, (r) => r.created_at);
 }
 
 export function buildRows(events: UsageEvent[], provider: string, model: string, cards: CardRow[], fxs: FxRow[]) {
@@ -106,21 +112,31 @@ export function buildRows(events: UsageEvent[], provider: string, model: string,
   });
 }
 
-async function write(events: UsageEvent[], provider: string, model: string) {
+export type WriteResult = "written" | "not_collected";
+
+async function write(events: UsageEvent[], provider: string, model: string): Promise<WriteResult> {
   const latest = new Date(Math.max(...events.map((e) => e.occurredAt.getTime())));
+  const earliest = new Date(Math.min(...events.map((e) => e.occurredAt.getTime())));
   const needsRates = isBillableProvider(provider) && events.some((e) => e.sent);
-  await asService(async (tx: Tx) => {
+  return asService(async (tx: Tx) => {
     await tx.unsafe(`set local statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
     await tx.unsafe(`set local lock_timeout = ${Math.floor(STATEMENT_TIMEOUT_MS / 2)}`);
+    const [gov] = await tx<{ collection_enabled: boolean }[]>`select collection_enabled from public.ai_usage_governance where id`;
+    if (!gov?.collection_enabled) return "not_collected";
     const [cards, fxs] = needsRates ? await Promise.all([
-      tx<CardRow[]>`select id, effective_from, input_usd_per_mtok, output_usd_per_mtok, cached_input_usd_per_mtok, thinking_usd_per_mtok
+      tx<CardRow[]>`select id, effective_from, created_at, input_usd_per_mtok, output_usd_per_mtok, cached_input_usd_per_mtok, thinking_usd_per_mtok
         from public.ai_pricing_versions where provider = ${provider} and model = ${model} and effective_from <= ${latest}
-        order by effective_from desc limit 20`,
-      tx<FxRow[]>`select id, effective_from, usd_ngn_rate from public.finance_assumption_versions where effective_from <= ${latest}
-        order by effective_from desc, created_at desc limit 20`
+          and effective_from >= coalesce((select max(p.effective_from) from public.ai_pricing_versions p
+            where p.provider = ${provider} and p.model = ${model} and p.effective_from <= ${earliest}), ${earliest})
+        order by effective_from desc, created_at desc`,
+      tx<FxRow[]>`select id, effective_from, created_at, usd_ngn_rate from public.finance_assumption_versions where effective_from <= ${latest}
+          and effective_from >= coalesce((select max(f.effective_from) from public.finance_assumption_versions f
+            where f.effective_from <= ${earliest}), ${earliest})
+        order by effective_from desc, created_at desc`
     ]) : [[], []];
     const rows = buildRows(events, provider, model, cards, fxs);
     await tx`insert into public.ai_usage_events ${tx(rows as never)} on conflict do nothing`;
+    return "written";
   });
 }
 
@@ -144,7 +160,7 @@ async function bounded<T>(p: Promise<T>): Promise<T> {
 }
 
 /** Test seam: replaces the database writer (unit tests only). */
-let writer: (events: UsageEvent[], provider: string, model: string) => Promise<void> = write;
+let writer: (events: UsageEvent[], provider: string, model: string) => Promise<unknown> = write;
 export function __setUsageWriterForTests(fn: typeof writer | null) {
   writer = fn ?? write;
   pausedUntil = 0;
@@ -158,8 +174,8 @@ function lose(events: UsageEvent[], why: string) {
 }
 
 /**
- * Persists the attempts of one guarded call. Never throws, never queues: returns false (and counts the loss on this
- * instance) when the write is skipped or fails. Gaps are found durably by reconciliation either way.
+ * Persists the attempts of one guarded call. Never throws, never queues: returns false when collection is disabled
+ * (counted as not collected) or when the write is skipped or fails (counted as a loss on this instance). Gaps are found durably by reconciliation either way.
  */
 export async function recordUsage(events: UsageEvent[], provider: string, model: string): Promise<boolean> {
   if (!events.length) return true;
@@ -170,7 +186,8 @@ export async function recordUsage(events: UsageEvent[], provider: string, model:
     for (let attempt = 0; attempt < 2; attempt++) {
       const t0 = Date.now();
       try {
-        await bounded(writer(events, provider, model));
+        const result = await bounded(writer(events, provider, model));
+        if (result === "not_collected") { local.notCollected += events.length; return false; }
         local.written += events.length;
         return true;
       } catch (e) {

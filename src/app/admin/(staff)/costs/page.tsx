@@ -22,6 +22,7 @@ export const dynamic = "force-dynamic";
 type SP = Promise<{ ok?: string; error?: string; range?: string; from?: string; to?: string; g?: string; tax?: string }>;
 
 const GRANULARITY: { key: Granularity; label: string }[] = [{ key: "day", label: "Daily" }, { key: "week", label: "Weekly" }, { key: "month", label: "Monthly" }];
+const ANOMALY_LABEL: Record<string, string> = { high_tokens: "very high token count", high_cost: "high cost for one request", inconsistent_counts: "token counts that do not add up" };
 const CATEGORY_LABEL: Record<string, string> = {
   consumer_frame: "Consumer image analysis", consumer_verify: "Consumer final verification",
   admin_extract: "Admin reference extraction", admin_probe: "Admin connection test"
@@ -103,6 +104,12 @@ export default async function CostsPage({ searchParams }: { searchParams: SP }) 
           Costs on this page are <strong>estimates</strong> of what Gemini would charge on its paid tier, calculated from the token counts Google reports for each request.
           They are not invoices. While P.O.V.A uses Google&rsquo;s free tier the amount actually billed may be ₦0 — that allowance is not assumed to continue. Confirmed bills appear only under &ldquo;Confirmed billed amounts&rdquo;.
         </p>
+        <GovernanceBanner d={d} />
+        {d.assumptionsProblem && (
+          <p className={`${styles.banner} ${styles.bannerWarn}`} role="alert" data-testid="assumptions-problem">
+            {d.assumptionsProblem} Package, tax and monthly planning figures are withheld until a valid version is saved below.
+          </p>
+        )}
         <RecordingBanner d={d} />
         {warnings.length > 0 && (
           <div className={`${styles.banner} ${styles.bannerWarn}`} role="alert" data-testid="founder-warnings">
@@ -131,14 +138,14 @@ export default async function CostsPage({ searchParams }: { searchParams: SP }) 
             <Kpi testId="kpi-cost-per-result" label="Cost per delivered result" value={c.costPerUsefulIsLowerBound && c.costPerUsefulNgn !== null ? `≥ ${ngn(c.costPerUsefulNgn)}` : ngn(c.costPerUsefulNgn)}
               sub={<span className={styles.kpiSub}>{c.costPerUsefulIsLowerBound ? "At least — some costs unknown" : "Includes unsuccessful attempts"}</span>} />
             <Kpi testId="kpi-total" label="Total estimated AI expenditure" value={ngn(totalNgn)} sub={<Delta now={totalNgn} before={d.priorTotals.estimatedNgn} betterWhenLower />} />
-            <Kpi testId="kpi-missing" label="Attempts with incomplete cost data" value={pct(c.incompleteShare)} sub={<span className={styles.kpiSub}>{unpricedSent} request(s) without a cost · {c.byMeasurement.recording_gap} with missing records</span>} />
+            <Kpi testId="kpi-missing" label="Attempts with incomplete cost data" value={pct(c.incompleteShare)} sub={<span className={styles.kpiSub}>{unpricedSent} request(s) without a cost · {c.byMeasurement.recording_gap} with missing records · {c.byMeasurement.unavailable} unavailable</span>} />
           </div>
           {c.historical > 0 && (
             <p className={admin.muted} style={{ marginTop: 8 }} data-testid="historical-note">
               {int(c.historical)} attempt(s) in this period started before cost tracking began{d.reconciliation.instrumentedFrom ? ` (${dayFmt(d.reconciliation.instrumentedFrom)})` : ""}. They are not measured and are excluded from every figure above.
             </p>
           )}
-          {c.attempts === 0 && totalSent === 0 && <EmptyState title="No AI activity in this period." testId="cost-empty">Try a longer range. Recording started with this release; earlier requests have no cost records.</EmptyState>}
+          {c.attempts === 0 && totalSent === 0 && <EmptyState title="No recorded AI activity in this period." testId="cost-empty">Try a longer range. Recording started with this release; earlier requests have no cost records.</EmptyState>}
         </Section>
 
         {/* B. Usage breakdown */}
@@ -236,12 +243,12 @@ export default async function CostsPage({ searchParams }: { searchParams: SP }) 
         {/* F. Sustainability */}
         <Section title="Pricing sustainability" testId="sustainability"
           intro="The approved packages, modelled per package. Modelling only: there are no payments, credits or paywalls, and nothing here changes a price or package.">
-          <Sustainability d={d} q={q} />
+          {d.assumptionsProblem ? <EmptyState title="Withheld: no valid planning assumptions in force." testId="sustainability-withheld">See the warning at the top of the page.</EmptyState> : <Sustainability d={d} q={q} />}
         </Section>
 
         {/* Tax planning */}
         <Section title="Nigerian tax planning" testId="tax-planning" intro={TAX_SCENARIOS[d.scenario].note}>
-          <TaxPlan d={d} />
+          {d.assumptionsProblem ? <EmptyState title="Withheld: no valid planning assumptions in force." testId="tax-withheld">See the warning at the top of the page.</EmptyState> : <TaxPlan d={d} />}
         </Section>
 
         {/* Readiness */}
@@ -381,10 +388,10 @@ function PricingPanel({ d }: { d: CostDashboard }) {
       )}
       <div className={styles.tableWrap} style={{ marginTop: 12 }}>
         <table className={styles.table} data-testid="pricing-table">
-          <thead><tr><th>Model</th><th>Effective from</th><th className={styles.num}>Input / 1M</th><th className={styles.num}>Output / 1M</th><th className={styles.num}>Thinking / 1M</th><th className={styles.num}>Cached / 1M</th><th>Source</th><th>Status</th></tr></thead>
+          <thead><tr><th>Model</th><th>Effective from</th><th>Rates checked</th><th className={styles.num}>Input / 1M</th><th className={styles.num}>Output / 1M</th><th className={styles.num}>Thinking / 1M</th><th className={styles.num}>Cached / 1M</th><th>Source</th><th>Status</th></tr></thead>
           <tbody>{d.pricing.map((p) => (
             <tr key={p.id}>
-              <td>{p.model}</td><td>{dayFmt(p.effectiveFrom)}</td>
+              <td>{p.model}</td><td>{dayFmt(p.effectiveFrom)}</td><td>{dayFmt(p.researchedOn)}</td>
               <td className={styles.num}>{rate(p.inputUsdPerM)}</td><td className={styles.num}>{rate(p.outputUsdPerM)}</td>
               <td className={styles.num}>{p.thinkingUsdPerM === null ? "As output" : rate(p.thinkingUsdPerM)}</td>
               <td className={styles.num}>{p.cachedInputUsdPerM === null ? "As input" : rate(p.cachedInputUsdPerM)}</td>
@@ -513,7 +520,7 @@ function TaxPlan({ d }: { d: CostDashboard }) {
 
 function MeasurementTable({ d }: { d: CostDashboard }) {
   const m = d.current.byMeasurement;
-  const order: Measurement[] = ["measured", "zero_cost", "partial", "recording_gap", "in_progress", "historical"];
+  const order: Measurement[] = ["measured", "zero_cost", "partial", "recording_gap", "unavailable", "in_progress", "historical"];
   return (
     <div className={styles.tableWrap} style={{ marginTop: 12 }}>
       <table className={styles.table} data-testid="measurement-table">
@@ -539,9 +546,32 @@ function RecordingBanner({ d }: { d: CostDashboard }) {
   );
 }
 
+function GovernanceBanner({ d }: { d: CostDashboard }) {
+  const g = d.governance;
+  if (!g.collectionEnabled) {
+    return (
+      <p className={`${styles.banner} ${styles.bannerWarn}`} role="status" data-testid="collection-disabled">
+        <strong>Usage collection is off, pending approval.</strong> No new AI usage is recorded until a retention period and its approval have been recorded by the database owner
+        (see the data retention and governance proposal). Verification is not affected. Missing-record checks are paused while collection is off.
+      </p>
+    );
+  }
+  return (
+    <p className={admin.muted} data-testid="collection-enabled">
+      Usage collection is on. Approved retention: {g.retentionMonths} month{g.retentionMonths === 1 ? "" : "s"} (reference {g.approvedReference}, {g.approvedOn ? dayFmt(g.approvedOn) : "—"}); after that, usage records are unlinked from scan sessions, amounts are kept.
+    </p>
+  );
+}
+
 function RecordingHealth({ d }: { d: CostDashboard }) {
   const r = d.reconciliation, w = r.window, h = d.recording;
-  if (!r.instrumentedFrom) return <EmptyState title="No usage records yet." testId="recording-none">Cost tracking starts with the first AI request after this release is deployed.</EmptyState>;
+  const anomalies = d.anomalies.count > 0 ? (
+    <p className={`${styles.banner} ${styles.bannerWarn}`} style={{ marginTop: 8 }} data-testid="usage-anomalies">
+      {int(d.anomalies.count)} usage record(s) in this period were flagged as unusual ({Object.entries(d.anomalies.byFlag).map(([k, v]) => `${ANOMALY_LABEL[k] ?? k}: ${int(v)}`).join("; ")}).
+      They are kept exactly as reported and included in the figures; check them against the provider&rsquo;s billing.
+    </p>
+  ) : null;
+  if (!r.instrumentedFrom) return <>{anomalies} <EmptyState title="No usage records yet." testId="recording-none">{d.governance.collectionEnabled ? "Cost tracking starts with the first AI request after this release is deployed." : "Usage collection is off until it is approved."}</EmptyState></>;
   const gap = w ? w.reserved - w.recorded : null;
   const adminGap = w ? w.adminReserved - w.adminRecorded : null;
   return (
@@ -550,8 +580,8 @@ function RecordingHealth({ d }: { d: CostDashboard }) {
         <table className={styles.table} data-testid="reconciliation-table">
           <thead><tr><th>Durable check (all servers)</th><th className={styles.num}>Provider requests (counter)</th><th className={styles.num}>Usage records</th><th>Result</th></tr></thead>
           <tbody>
-            <tr data-testid="recon-sessions"><td>Consumer verification attempts since {dayFmt(r.instrumentedFrom)}</td><td className={styles.num}>—</td><td className={styles.num}>—</td>
-              <td>{r.missingConsumerRecords === 0 ? <StatusBadge label="✓ No missing records found" tone="good" /> : <StatusBadge label={`✕ ${int(r.missingConsumerRecords)} missing in ${int(r.sessionsWithGaps)} attempt(s)`} tone="bad" />}</td></tr>
+            <tr data-testid="recon-sessions"><td>Eligible consumer verification attempts ({int(r.checkedSessions)} checked)</td><td className={styles.num}>—</td><td className={styles.num}>—</td>
+              <td>{!d.governance.collectionEnabled ? <StatusBadge label="Checks paused" tone="warn" /> : r.checkedSessions === 0 ? <StatusBadge label="No eligible sessions to reconcile" tone="warn" /> : r.missingConsumerRecords === 0 ? <StatusBadge label="✓ No missing records found" tone="good" /> : <StatusBadge label={`✕ ${int(r.missingConsumerRecords)} missing in ${int(r.sessionsWithGaps)} attempt(s)`} tone="bad" />}</td></tr>
             {w ? (
               <>
                 <tr data-testid="recon-window"><td>All AI requests, {dayFmt(w.from)} – {dayFmt(w.to)} (the counters&rsquo; 72-hour retention)</td><td className={styles.num}>{int(w.reserved)}</td><td className={styles.num}>{int(w.recorded)}</td>
@@ -559,14 +589,15 @@ function RecordingHealth({ d }: { d: CostDashboard }) {
                 <tr><td>Admin reference extraction, whole UTC days in that window</td><td className={styles.num}>{int(w.adminReserved)}</td><td className={styles.num}>{int(w.adminRecorded)}</td>
                   <td>{adminGap === 0 ? <StatusBadge label="✓ Match" tone="good" /> : (adminGap ?? 0) > 0 ? <StatusBadge label={`✕ ${int(adminGap ?? 0)} missing`} tone="bad" /> : <StatusBadge label="Counters incomplete" tone="warn" />}</td></tr>
               </>
-            ) : <tr><td colSpan={4} className={admin.muted}>No request counters in the last 72 hours to reconcile against.</td></tr>}
+            ) : <tr><td colSpan={4} className={admin.muted}>No reliable recent comparison window available.</td></tr>}
           </tbody>
         </table>
       </div>
       <p className={admin.muted} style={{ marginTop: 8 }}>
-        This server instance only (resets on restart, not shared): {int(h.written)} records written, {int(h.lostEvents)} could not be saved{h.pausedNow ? "; recording is paused briefly after a failure" : ""}. It is not a health status for the service as a whole.
+        This server instance only (resets on restart, not shared): {int(h.written)} records written, {int(h.lostEvents)} could not be saved{h.notCollected ? `, ${int(h.notCollected)} not collected (collection off)` : ""}{h.pausedNow ? "; recording is paused briefly after a failure" : ""}. It is not a health status for the service as a whole.
         Limits: if the database itself is unavailable, the usage guard can&rsquo;t reserve requests either, so no AI request is sent and nothing goes unrecorded; a server stopping between reserving and sending a request would show as a missing record.
       </p>
+      {anomalies}
     </>
   );
 }
@@ -646,6 +677,7 @@ function AssumptionForms({ d }: { d: CostDashboard }) {
           <input type="hidden" name="provider" value="gemini" />
           <label>Model<input className={admin.input} name="model" defaultValue={cur?.model ?? d.activeModel.model ?? ""} required /></label>
           {field("Effective from", "effective", today, { type: "date", required: true, min: today })}
+          {field("Rates checked on (pricing page date)", "researched", today, { type: "date", required: true, max: today })}
           {field("Input, US$ per 1M tokens", "input", cur?.inputUsdPerM, { required: true })}
           {field("Output (incl. thinking), US$ per 1M", "output", cur?.outputUsdPerM, { required: true })}
           {field("Cached input, US$ per 1M (blank = input rate)", "cached", cur?.cachedInputUsdPerM ?? undefined)}
@@ -658,7 +690,7 @@ function AssumptionForms({ d }: { d: CostDashboard }) {
       <TechnicalDetails summary="Record a confirmed billed amount (from Google's billing)">
         <form action={addBilledAmount} className={styles.formGrid} data-testid="form-billed">
           <input type="hidden" name="provider" value="gemini" />
-          {field("Period start", "start", undefined, { type: "date", required: true })}
+          {field("Period start", "start", undefined, { type: "date", required: true, max: today })}
           {field("Period end", "end", undefined, { type: "date", required: true })}
           {field("Amount billed (US$)", "usd", undefined)}
           {field("Amount billed (₦)", "ngn", undefined)}

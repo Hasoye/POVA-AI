@@ -21,6 +21,16 @@ export interface AuthProvider {
 }
 
 // ---------------------------------------------------------------- Supabase (production)
+/**
+ * A new Supabase server client per call (never shared between requests or users).
+ *
+ * Cookie writes (a refreshed session after verifyOtp / refresh, or sign-out) succeed in route handlers and server
+ * actions. In a Server Component render Next.js forbids them: there the session was already refreshed by the Proxy
+ * (src/proxy.ts → supabase-session.ts) before rendering, so the token is fresh and no write is needed. If a render
+ * ever does need one (the Proxy could not refresh, e.g. the auth server was unreachable), the write is skipped instead
+ * of throwing inside the auth client — that throw was BUG-02's unhandled error — and the Proxy refreshes it on the
+ * next request. Only the fact is logged, never cookie or token values.
+ */
 async function supabaseServer() {
   const env = serverEnv();
   const store = await cookies();
@@ -28,7 +38,11 @@ async function supabaseServer() {
     cookies: {
       getAll: () => store.getAll(),
       setAll: (list) => {
-        for (const c of list) store.set(c.name, c.value, c.options);
+        try {
+          for (const c of list) store.set(c.name, c.value, c.options);
+        } catch {
+          console.warn(`[auth] session cookies not written during render (${list.length} cookie(s)); the proxy refreshes them on the next request`);
+        }
       }
     }
   });
